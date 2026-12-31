@@ -25,7 +25,7 @@ import { buildCertificationMap } from '../utils/contentRating';
 const { cacheWrapMetaSmart, cacheWrapGlobal }: any = require('./getCache');
 const { getSetting }: any = require('./settingsService');
 const { resolveSeriesRuntime }: any = require('./tmdbSeriesRuntime');
-import { directMovieId, fuseMovies, hybridPage, imdbMovieCard, type MovieMatch } from './hybridMovieSearch';
+import { directMovieId, fuseMovies, hybridMovieIds, hybridPage, imdbMovieCard, needsImdbFallback, type MovieMatch } from './hybridMovieSearch';
 import { fetchImdbSuggestions, type ImdbSuggestion } from '../utils/imdbSuggestions.js';
 import { fetchLumiereSearch, fetchLumierePeopleSearch, type LumiereResult } from '../utils/lumiereSearch.js';
 import { lumiereApiBase } from '../utils/lumiereLists.js';
@@ -587,16 +587,22 @@ async function performTmdbSearch(type: string, query: string, language: string, 
   return hydrateTmdbResults(sortedRawResults, type, query, language, config, startTime);
 }
 
-async function hydrateTmdbResults(sortedRawResults: any[], type: string, query: string, language: string, config: any, startTime: number): Promise<any[]> {
-
-  const light = config._searchLight === true
+async function hydrateTmdbResults(
+  sortedRawResults: any[], type: string, query: string, language: string, config: any, startTime: number,
+  hybrid?: { signal: AbortSignal; failedDetails: Set<number> },
+): Promise<any[]> {
+  // For hybrid search, one bounded details read per unique movie supplies the
+  // canonical IDs and restrictions without another external-ID or genre fetch.
+  const light = !hybrid && config._searchLight === true
     && !hasAgeRatingCap(config)
     && !(type === 'movie' && config.hideUnreleasedDigitalSearch);
   const lightGenres = light ? await getGenreList('tmdb', language, type === 'movie' ? 'movie' : 'series', config).catch(() => []) : [];
 
   throwIfSearchSuperseded();
   const hydrationPromises = sortedRawResults.map(async (media: any) => {
+    let awaitingDetails = false;
     try {
+        if (hybrid && excludesAdult(config) && isAdultTmdbItem(media)) return null;
         const mediaType = media.media_type === 'movie' ? 'movie' : 'series';
         if(mediaType !== type) {
           logger.debug(`Filtering out ${media.title || media.name} - mediaType: ${mediaType}, searchType: ${type}`);
@@ -613,16 +619,21 @@ async function hydrateTmdbResults(sortedRawResults: any[], type: string, query: 
         const langSet = new Set([langCode, 'en', 'null']);
         if (originalLanguage) langSet.add(originalLanguage);
         const imageLanguages = Array.from(langSet).join(',');
+        awaitingDetails = true;
         const details = mediaType === 'movie'
-            ? await moviedb.movieInfo({ id: media.id, language, append_to_response: "external_ids,release_dates,images,translations,keywords", include_image_language: imageLanguages }, config)
+            ? await moviedb.movieInfo({ id: media.id, language, append_to_response: "external_ids,release_dates,images,translations,keywords", include_image_language: imageLanguages },
+                config, hybrid && { signal: hybrid.signal, verifiedIdsOnly: true })
             : await moviedb.tvInfo({ id: media.id, language, append_to_response: "external_ids,content_ratings,images,translations,keywords", include_image_language: imageLanguages }, config);
+        if (hybrid && Number(details?.id) !== media.id) throw new Error('Missing or mismatched movie details');
+        awaitingDetails = false;
 
-        let allIds: any = {
-            tmdbId: details.id,
-            imdbId: details.external_ids?.imdb_id || details.imdb_id,
-            tvdbId: details.external_ids?.tvdb_id
-        };
-        allIds = await resolveAllIds(`tmdb:${media.id}`, mediaType, config, allIds, ['imdb']);
+        const allIds = hybrid
+          ? hybridMovieIds(details, media.matchedImdbId)
+          : await resolveAllIds(`tmdb:${media.id}`, mediaType, config, {
+              tmdbId: details.id,
+              imdbId: details.external_ids?.imdb_id || details.imdb_id,
+              tvdbId: details.external_ids?.tvdb_id
+            }, ['imdb']);
         const selectedBg = details.images?.backdrops?.find((b: any) => b.iso_639_1 === 'xx')
           || details.images?.backdrops?.find((b: any) => b.iso_639_1 === null)
           || details.images?.backdrops?.find((b: any) => b.iso_639_1 === language.split('-')[0])
@@ -672,6 +683,7 @@ async function hydrateTmdbResults(sortedRawResults: any[], type: string, query: 
         parsed.app_extras = { releaseDates: details.release_dates, certification, certifications };
         return { parsed, details };
     } catch (error: any) {
+        if (awaitingDetails) hybrid?.failedDetails.add(media.id);
         logger.error(`Failed to hydrate TMDB item ${media.id} (${media.title || media.name}):`, error);
         return null;
     }
@@ -746,9 +758,6 @@ async function performHybridSearch(query: string, language: string, config: any,
   if (!Number.isInteger(page) || page < 1 || page > 501) return { metas: [] };
   const id = directMovieId(query);
   if (id && page !== 1) return { metas: [] };
-  if (id?.startsWith('tmdb:')) {
-    return { metas: await performTmdbSearch('movie', id, language, config, false) };
-  }
 
   const start = Date.now();
   const timeout = parseInt(getSetting('HYBRID_TMDB_TIMEOUT_MS'), 10) || 5000;
@@ -775,12 +784,18 @@ async function performHybridSearch(query: string, language: string, config: any,
     }));
   }
 
-  const [suggestions, titles]: [MovieMatch[], MovieMatch[]] = id
-    ? [[{ imdbId: id }], []]
-    : await Promise.all([
-        imdbSuggestions('movie', query, true).catch(error => failed('IMDb', error)),
-        tmdbPage(1).catch(error => failed('TMDB', error)),
-      ]);
+  let suggestions: MovieMatch[] = [];
+  let titles: MovieMatch[] = [];
+  if (id?.startsWith('tmdb:')) {
+    titles = [{ tmdbId: Number(id.slice(5)) }];
+  } else if (id) {
+    suggestions = [{ imdbId: id }];
+  } else {
+    [suggestions, titles] = await Promise.all([
+      imdbSuggestions('movie', query, true).catch(error => failed('IMDb', error)),
+      tmdbPage(1).catch(error => failed('TMDB', error)),
+    ]);
+  }
   throwIfSearchSuperseded();
   const imdbIds = [...new Set(suggestions.map(row => row.imdbId).filter(isImdbId))];
   const signal = AbortSignal.timeout(timeout);
@@ -794,19 +809,26 @@ async function performHybridSearch(query: string, language: string, config: any,
   const first = fuseMovies(matches, titles);
   const window = await hybridPage(page, first, n => tmdbPage(n).catch(error => failed('TMDB', error)));
   throwIfSearchSuperseded();
-  const media = window.filter(row => row.tmdbId).map(row => ({ ...row.media, id: row.tmdbId, media_type: 'movie' }));
-  const unmapped = window.filter(row => !row.tmdbId);
-  const [tmdbMetas, imdbMetas] = await Promise.all([
-    media.length ? hydrateTmdbResults(media, 'movie', query, language, config, start) : [],
-    mapWithLimit(unmapped, async ({ imdbId }) => {
-      if (config.providers?.movie === 'tvdb') {
-        const [movie] = await performTvdbSearch('movie', imdbId, language, config);
-        if (movie) return movie;
-      }
-      const meta = await imdb.getMetaFromImdb(imdbId, 'movie').catch(() => null);
-      return imdbMovieCard(imdbId, meta, includeAdult);
-    }),
-  ]);
+  const media = window.filter(row => row.tmdbId).map(row => ({
+    ...row.media, id: row.tmdbId, media_type: 'movie', matchedImdbId: row.imdbId,
+  }));
+  const failedDetails = new Set<number>();
+  const tmdbMetas = media.length ? await hydrateTmdbResults(media, 'movie', query, language, config, start, {
+    signal: AbortSignal.timeout(timeout), failedDetails,
+  }) : [];
+  if (failedDetails.size) partial = true;
+  throwIfSearchSuperseded();
+  const fallback = window.filter(row => needsImdbFallback(row, failedDetails, config));
+  const fallbackSignal = AbortSignal.timeout(parseInt(getSetting('IMDB_SUGGESTION_TIMEOUT_MS'), 10) || 5000);
+  const imdbMetas = await mapWithLimit(fallback, async ({ imdbId, tmdbId }) => {
+    if (!partial && !tmdbId && config.providers?.movie === 'tvdb') {
+      const [movie] = await performTvdbSearch('movie', imdbId, language, config);
+      if (movie) return movie;
+    }
+    const meta = await imdb.getMetaFromImdb(imdbId, 'movie', undefined, fallbackSignal).catch(() => null);
+    return imdbMovieCard(imdbId, meta, includeAdult);
+  });
+  if (fallbackSignal.aborted) partial = true;
 
   // Both hydration paths may filter results. Restore the fused order by ID and
   // coalesce aliases discovered only in the full details response.

@@ -40,7 +40,7 @@ imdbAxiosInstance.interceptors.response.use((response: any) => {
     return Promise.reject(error);
 });
 
-async function getMetaFromImdb(imdbId: string, type: string, stremioId?: string): Promise<any> {
+async function getMetaFromImdb(imdbId: string, type: string, stremioId?: string, signal?: AbortSignal): Promise<any> {
     if (!imdbId) {
         return undefined;
     }
@@ -51,7 +51,7 @@ async function getMetaFromImdb(imdbId: string, type: string, stremioId?: string)
     return await cacheWrapGlobal(cacheKey, async () => {
         const url = `https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`;
         try {
-            const response = await httpGet(url);
+            const response = await httpGet(url, { signal });
             const meta = response.data?.meta;
             if (meta) {
                 if(stremioId) {

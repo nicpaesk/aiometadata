@@ -140,8 +140,8 @@ const keepsNotFound = {
 };
 
 /** A TMDB read kept in the global cache. A 404 is kept too, for a shorter while, so a missing title or season is not asked for on every request; it reads as null. */
-async function cachedTmdb(key: string, fetch: () => Promise<any>, ttl: number): Promise<any> {
-  const found = await cacheWrapGlobal(key, async () => (await fetch()) ?? TMDB_NOT_FOUND, ttl, keepsNotFound);
+async function cachedTmdb(key: string, fetch: () => Promise<any>, ttl: number, options = keepsNotFound): Promise<any> {
+  const found = await cacheWrapGlobal(key, async () => (await fetch()) ?? TMDB_NOT_FOUND, ttl, options);
   return found?.tmdbNotFound === true ? null : found;
 }
 
@@ -192,7 +192,7 @@ function isLikelyImdbTitleMatch(candidateName: string | undefined, candidateYear
   return false;
 }
 
-async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<string, any> = {}, method = 'GET', body: any = null, config: UserConfig = {} as UserConfig, signal?: AbortSignal): Promise<any> {
+async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<string, any> = {}, method = 'GET', body: any = null, config: UserConfig = {} as UserConfig, { signal, verifiedIdsOnly }: { signal?: AbortSignal; verifiedIdsOnly?: boolean } = {}): Promise<any> {
   if (!apiKey) throw new Error("TMDB API key is required.");
   
   const queryParams = new URLSearchParams();
@@ -270,6 +270,8 @@ async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<
       requestTracker.trackProviderCall('tmdb', responseTime, true, rateLimitHeaders as any);
       
       const data: any = await response.json();
+      // A title + release year is insufficient to identify a hybrid search hit.
+      if (verifiedIdsOnly) return data;
       
       // --- IMDb ID Enrichment Logic ---
       const isMovieDetailEndpoint = endpoint.match(/^\/movie\/(\d+)$/);
@@ -500,13 +502,17 @@ export async function primaryTranslations(config: UserConfig) {
   );
 }
 
-export async function movieInfo(params: any, config: UserConfig) {
+export async function movieInfo(params: any, config: UserConfig, options?: { signal: AbortSignal; verifiedIdsOnly: true }) {
   const { id, ...queryParams } = params;
   const normalizedQueryParams = normalizeTmdbCacheQueryParams(queryParams);
-  const cacheKey = `tmdb:movie:detail:${id}${getTmdbQueryCacheSuffix(normalizedQueryParams)}`;
+  // An ordinary cached response can contain inferred IMDb IDs. Never reuse
+  // those as identity evidence when merging results from different sources.
+  const kind = options?.verifiedIdsOnly ? 'verified-detail' : 'detail';
+  const cacheKey = `tmdb:movie:${kind}:${id}${getTmdbQueryCacheSuffix(normalizedQueryParams)}`;
+  const cacheOptions = options?.signal ? { ...keepsNotFound, maxRetries: 0 } : keepsNotFound;
   return cachedTmdb(cacheKey, () =>
-    makeTmdbRequest(`/movie/${id}`, getApiKey(config), normalizedQueryParams, 'GET', null, config),
-    tmdbApiTtl()
+    makeTmdbRequest(`/movie/${id}`, getApiKey(config), normalizedQueryParams, 'GET', null, config, options),
+    tmdbApiTtl(), cacheOptions
   );
 }
 export async function tvInfo(params: any, config: UserConfig) {
@@ -644,7 +650,7 @@ export async function searchMovie(params: any, config: UserConfig, signal?: Abor
   const query = params.query || 'unknown';
   consola.info(`[TMDB] Starting movie search for: "${query}"`);
   
-  const result = await makeTmdbRequest('/search/movie', getApiKey(config), params, 'GET', null, config, signal);
+  const result = await makeTmdbRequest('/search/movie', getApiKey(config), params, 'GET', null, config, { signal });
   
   const searchTime = Date.now() - startTime;
   const resultCount = result?.results?.length || 0;
@@ -711,7 +717,7 @@ export async function personTvCredits(params: any, config: UserConfig) {
 }
 
 export async function find(params: any, config: UserConfig, signal?: AbortSignal) {
-  return makeTmdbRequest(`/find/${params.id}`, getApiKey(config), { external_source: params.external_source }, 'GET', null, config, signal);
+  return makeTmdbRequest(`/find/${params.id}`, getApiKey(config), { external_source: params.external_source }, 'GET', null, config, { signal });
 }
 
 export async function collectionInfo(params: any, config: UserConfig) {
