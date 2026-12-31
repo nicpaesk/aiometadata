@@ -25,6 +25,7 @@ import { buildCertificationMap } from '../utils/contentRating';
 const { cacheWrapMetaSmart, cacheWrapGlobal }: any = require('./getCache');
 const { getSetting }: any = require('./settingsService');
 const { resolveSeriesRuntime }: any = require('./tmdbSeriesRuntime');
+import { directMovieId, fuseMovies, hybridPage, imdbMovieCard, type MovieMatch } from './hybridMovieSearch';
 import { fetchImdbSuggestions, type ImdbSuggestion } from '../utils/imdbSuggestions.js';
 import { fetchLumiereSearch, fetchLumierePeopleSearch, type LumiereResult } from '../utils/lumiereSearch.js';
 import { lumiereApiBase } from '../utils/lumiereLists.js';
@@ -583,6 +584,10 @@ async function performTmdbSearch(type: string, query: string, language: string, 
   }
 
   const sortedRawResults = Utils.sortSearchResults(Array.from(rawResults.values()), query).slice(0, 25);
+  return hydrateTmdbResults(sortedRawResults, type, query, language, config, startTime);
+}
+
+async function hydrateTmdbResults(sortedRawResults: any[], type: string, query: string, language: string, config: any, startTime: number): Promise<any[]> {
 
   const light = config._searchLight === true
     && !hasAgeRatingCap(config)
@@ -705,25 +710,23 @@ async function performTmdbSearch(type: string, query: string, language: string, 
   return filteredResults;
 }
 
-/**
- * IMDb's own autocomplete. It tolerates typos that TMDB and TVDB reject outright,
- * so it is used only to turn a loose query into IMDb ids; every id is then resolved
- * into a full meta by the user's metadata provider.
- */
-async function performImdbSuggestionSearch(type: string, query: string, language: string, config: any): Promise<any[]> {
-  const startTime = Date.now();
-  logger.info(`Starting IMDb suggestion search for type "${type}" with query: "${query}"`);
-
+async function imdbSuggestions(type: string, query: string, bounded = false): Promise<ImdbSuggestion[]> {
   const timeoutMs = parseInt(getSetting('IMDB_SUGGESTION_TIMEOUT_MS'), 10) || 5000;
   const ttl = parseInt(getSetting('IMDB_SUGGESTION_TTL_SECONDS'), 10);
   const limit = parseInt(getSetting('IMDB_SUGGESTION_RESULT_LIMIT'), 10) || 12;
-
   const cacheKey = `imdb-suggest:${type}:${query.toLowerCase().trim()}`;
+  const load = () => fetchImdbSuggestions(type, query, timeoutMs, bounded ? AbortSignal.timeout(timeoutMs) : undefined);
+  const suggestions = ttl > 0
+    ? await cacheWrapGlobal(cacheKey, load, ttl, bounded ? { maxRetries: 0 } : {})
+    : await load();
+  return suggestions.slice(0, limit);
+}
+
+/** IMDb's autocomplete tolerates typos that TMDB and TVDB reject outright. */
+async function performImdbSuggestionSearch(type: string, query: string, language: string, config: any): Promise<any[]> {
   let suggestions: ImdbSuggestion[];
   try {
-    suggestions = ttl > 0
-      ? await cacheWrapGlobal(cacheKey, () => fetchImdbSuggestions(type, query, timeoutMs), ttl)
-      : await fetchImdbSuggestions(type, query, timeoutMs);
+    suggestions = await imdbSuggestions(type, query);
   } catch (error: any) {
     if (error?.name === 'ImdbSuggestionUnavailableError') {
       logger.error(
@@ -735,19 +738,94 @@ async function performImdbSuggestionSearch(type: string, query: string, language
     }
     return [];
   }
+  return hydrateImdbIds(type, suggestions, language, config);
+}
 
-  if (!suggestions || suggestions.length === 0) {
-    logger.info(`No IMDb suggestions found for query: "${query}"`);
+async function performHybridSearch(query: string, language: string, config: any, page: number): Promise<{ metas: any[]; partial?: boolean }> {
+  // TMDB caps search at 500 pages. One more window may contain displaced titles.
+  if (!Number.isInteger(page) || page < 1 || page > 501) return { metas: [] };
+  const id = directMovieId(query);
+  if (id && page !== 1) return { metas: [] };
+  if (id?.startsWith('tmdb:')) {
+    return { metas: await performTmdbSearch('movie', id, language, config, false) };
+  }
+
+  const start = Date.now();
+  const timeout = parseInt(getSetting('HYBRID_TMDB_TIMEOUT_MS'), 10) || 5000;
+  const includeAdult = !excludesAdult(config);
+  let partial = false;
+  function failed(provider: string, error: any): [] {
+    if (isSearchSuperseded(error)) throw error;
+    partial = true;
+    logger.warn(`Hybrid search continuing without ${provider}: ${error.message}`);
     return [];
   }
 
-  const limited = suggestions.slice(0, limit);
-  logger.debug(`IMDb returned ${suggestions.length} suggestions, hydrating ${limited.length}`);
+  // Retain provider order and the original media for light searches. Adjacent
+  // windows share raw TMDB pages for the same lifetime as the search cache.
+  async function tmdbPage(number: number): Promise<MovieMatch[]> {
+    if (number > 500) return [];
+    const params = { query, language, page: number, include_adult: includeAdult };
+    const response = await cacheWrapGlobal(`tmdb:hybrid:${JSON.stringify(params)}`, () =>
+      moviedb.searchMovie(params, config, AbortSignal.timeout(timeout)), 12 * 60 * 60, { maxRetries: 0 });
+    return (response?.results || []).filter((row: any) => row?.id).map((media: any) => ({
+      tmdbId: Number(media.id),
+      imdbId: media.imdb_id || media.external_ids?.imdb_id,
+      media,
+    }));
+  }
 
-  const metas = await hydrateImdbIds(type, limited, language, config);
+  const [suggestions, titles]: [MovieMatch[], MovieMatch[]] = id
+    ? [[{ imdbId: id }], []]
+    : await Promise.all([
+        imdbSuggestions('movie', query, true).catch(error => failed('IMDb', error)),
+        tmdbPage(1).catch(error => failed('TMDB', error)),
+      ]);
+  throwIfSearchSuperseded();
+  const imdbIds = [...new Set(suggestions.map(row => row.imdbId).filter(isImdbId))];
+  const signal = AbortSignal.timeout(timeout);
+  const matches = await mapWithLimit(imdbIds, async (imdbId): Promise<MovieMatch> => {
+    const known = titles.find(row => row.imdbId === imdbId);
+    if (known) return known;
+    const ids = await resolveAllIds(imdbId, 'movie', config, {}, ['tmdb'], signal);
+    return { imdbId, tmdbId: Number(ids?.tmdbId) || undefined };
+  });
+  if (signal.aborted) partial = true;
+  const first = fuseMovies(matches, titles);
+  const window = await hybridPage(page, first, n => tmdbPage(n).catch(error => failed('TMDB', error)));
+  throwIfSearchSuperseded();
+  const media = window.filter(row => row.tmdbId).map(row => ({ ...row.media, id: row.tmdbId, media_type: 'movie' }));
+  const unmapped = window.filter(row => !row.tmdbId);
+  const [tmdbMetas, imdbMetas] = await Promise.all([
+    media.length ? hydrateTmdbResults(media, 'movie', query, language, config, start) : [],
+    mapWithLimit(unmapped, async ({ imdbId }) => {
+      if (config.providers?.movie === 'tvdb') {
+        const [movie] = await performTvdbSearch('movie', imdbId, language, config);
+        if (movie) return movie;
+      }
+      const meta = await imdb.getMetaFromImdb(imdbId, 'movie').catch(() => null);
+      return imdbMovieCard(imdbId, meta, includeAdult);
+    }),
+  ]);
 
-  logger.info(`IMDb suggestion search completed in ${Date.now() - startTime}ms, returning ${metas.length} results`);
-  return metas;
+  // Both hydration paths may filter results. Restore the fused order by ID and
+  // coalesce aliases discovered only in the full details response.
+  const byId = new Map<string, any>();
+  for (const meta of [...tmdbMetas, ...imdbMetas]) {
+    if (!meta) continue;
+    byId.set(meta.id, meta);
+    if (meta._tmdbId) byId.set(`tmdb:${meta._tmdbId}`, meta);
+  }
+  const seen = new Set<string>();
+  const metas = [];
+  for (const row of window) {
+    const meta = byId.get(`tmdb:${row.tmdbId}`) || byId.get(row.imdbId);
+    if (meta && !seen.has(meta.id)) {
+      seen.add(meta.id);
+      metas.push(meta);
+    }
+  }
+  return { metas, partial };
 }
 
 function hydrateImdbId(type: string, imdbId: string, language: string, config: any): Promise<any[]> {
@@ -2532,7 +2610,7 @@ function getProviderFromSearchId(searchId: string): string {
   }
 }
 
-async function getSearch(id: string, type: string, language: string, extra: any, config: any): Promise<{ metas: any[]; error?: string; webSearchFailed?: string }> {
+async function getSearch(id: string, type: string, language: string, extra: any, config: any): Promise<{ metas: any[]; error?: string; webSearchFailed?: string; partial?: boolean }> {
   const searchStartTime = Date.now();
 
   const queryText = extra?.search || extra?.genre_id || extra?.va_id || 'N/A';
@@ -2545,6 +2623,7 @@ async function getSearch(id: string, type: string, language: string, extra: any,
 
     let metas: any[] = [];
     let webSearchFailed: string | undefined;
+    let partial = false;
     const page = extra.page ? parseInt(extra.page) : 1;
     throwIfSearchSuperseded();
     switch (id) {
@@ -2709,6 +2788,9 @@ async function getSearch(id: string, type: string, language: string, extra: any,
               case 'mdblist.search':
                 metas = await performMdbListSearch(type, query, language, config);
                 break;
+              case 'hybrid.search':
+                if (type === 'movie') ({ metas, partial } = await performHybridSearch(query, language, config, page));
+                break;
               case 'imdb.suggestions.search':
                 metas = await performImdbSuggestionSearch(type, query, language, config);
                 break;
@@ -2754,6 +2836,7 @@ async function getSearch(id: string, type: string, language: string, extra: any,
         else if (providerId.includes('mdblist.')) actualProvider = 'mdblist';
         else if (providerId.includes('simkl.')) actualProvider = 'simkl';
         else if (providerId.includes('imdb.')) actualProvider = 'imdb';
+        else if (providerId === 'hybrid.search') actualProvider = 'hybrid';
         else if (providerId.includes('lumiere.')) actualProvider = 'lumiere';
       }
     }
@@ -2795,7 +2878,7 @@ async function getSearch(id: string, type: string, language: string, extra: any,
       logger.info(`Filtered out ${beforeFilterCount - afterFilterCount} malformed search results`);
     }
 
-    return { metas, ...(webSearchFailed ? { webSearchFailed } : {}) };
+    return { metas, ...(webSearchFailed ? { webSearchFailed } : {}), ...(partial ? { partial } : {}) };
   } catch (error: any) {
     if (isSearchSuperseded(error)) throw error;
     const searchDuration = Date.now() - searchStartTime;
@@ -2825,6 +2908,7 @@ async function getSearch(id: string, type: string, language: string, extra: any,
         else if (providerId.includes('mdblist.')) actualProvider = 'mdblist';
         else if (providerId.includes('simkl.')) actualProvider = 'simkl';
         else if (providerId.includes('imdb.')) actualProvider = 'imdb';
+        else if (providerId === 'hybrid.search') actualProvider = 'hybrid';
         else if (providerId.includes('lumiere.')) actualProvider = 'lumiere';
       }
     }

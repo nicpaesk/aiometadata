@@ -6621,6 +6621,16 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     max: 50,
   },
   {
+    key: 'HYBRID_TMDB_TIMEOUT_MS',
+    envVar: 'HYBRID_TMDB_TIMEOUT_MS',
+    label: 'Hybrid Search TMDB Timeout',
+    description: 'Maximum wait in milliseconds for TMDB title search or ID lookup in hybrid movie search.',
+    category: 'Catalogs & Search',
+    type: 'number',
+    default: 5000,
+    min: 500,
+  },
+  {
     key: 'IMDB_SUGGESTION_TIMEOUT_MS',
     envVar: 'IMDB_SUGGESTION_TIMEOUT_MS',
     label: 'IMDb Suggestion Timeout',

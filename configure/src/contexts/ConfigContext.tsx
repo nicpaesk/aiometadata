@@ -232,6 +232,7 @@ const initialConfig: AppConfig = {
       'trakt.search': true,
       'mdblist.search': true,
       'imdb.suggestions.search': true,
+      'hybrid.search': true,
       'lumiere.search': true,
       'simkl.search': true,
       'simkl.search.movie': true,

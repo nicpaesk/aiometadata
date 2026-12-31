@@ -127,6 +127,18 @@ Present a configuration as a Jellyfin server, so Jellyfin clients browse your ca
 
 All configuration is managed via the `/configure` UI and saved per-user (UUID) in the database.
 
+For **Hybrid Search (IMDb + TMDB)**, choose it under **Search → Movies Search**.
+The existing movie search catalog sends title queries to both services in
+parallel. IMDb suggestions help with misspellings, while TMDB adds localized
+titles and further pages. Movies found by both services get a ranking boost.
+Only matching IDs count, so remakes with the same title stay separate. A
+suggestion needs resolvable metadata to appear. Enter `tt0068646` or `tmdb:238`
+for a direct lookup. Numeric titles such as `1917` still use title search.
+
+If a search service fails, the other can still supply results. Self-hosters can
+adjust the independent `IMDB_SUGGESTION_TIMEOUT_MS` and `HYBRID_TMDB_TIMEOUT_MS`
+limits (both default to 5000 ms).
+
 ---
 
 ## 🔌 API & Endpoints
