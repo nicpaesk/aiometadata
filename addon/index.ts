@@ -5224,6 +5224,7 @@ const catalogRoute = async function (req, res) {
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
     let filtersAlreadyApplied = false;
+    let hybridCursor: { key: string; skip: number; nextPage: number } | undefined;
 
       if (cleanId === 'search' || cleanId === 'gemini.search' || cleanId === 'people_search') {
       let originalSearchId = null;
@@ -5297,11 +5298,25 @@ const catalogRoute = async function (req, res) {
       } else if (searchEngine === 'lumiere.people.search') {
         searchPageSize = parseInt(getSetting('LUMIERE_PEOPLE_PAGE_SIZE'), 10) || 20;
       }
-      const searchPage = extraArgs.skip ? Math.ceil(parseInt(extraArgs.skip) / searchPageSize) + 1 : 1;
+      const skip = extraArgs.skip ? parseInt(extraArgs.skip, 10) : 0;
+      let searchPage = Math.ceil(skip / searchPageSize) + 1;
 
       // Normalize skip to page for stable search cache keys
       const searchExtraArgs = { ...extraArgs };
       delete searchExtraArgs.skip;
+      if (searchEngine === 'hybrid.search' && searchType === 'movie') {
+        // Several short pages (filters, missing metadata, repeated suggestions)
+        // can add up to less than 20. Resume after the actual last page served.
+        const { viewerProfile } = require('./lib/jellyfin/viewer');
+        const { accountOwner } = require('./lib/accounts');
+        const audience = cursorAudience(viewerProfile() || accountOwner(config), config._ratingOverride, requestTags);
+        const scope = stableStringify([searchExtraArgs, language, config.configVersion, config.ageRating,
+          config.allowUnratedContent, config.includeAdult, config.hideUnreleasedDigitalSearch]);
+        const key = cursorKey(userUUID, searchEngine, searchType, crypto.createHash('sha256').update(scope).digest('hex'), audience);
+        const position = await resolveStartPage(key, skip, searchPage);
+        searchPage = position.startPage;
+        if (position.matched) hybridCursor = { key, skip, nextPage: searchPage + 1 };
+      }
       if (searchPage > 1) searchExtraArgs.page = searchPage;
 
       // Optional keyword gate for AI search.
@@ -5499,7 +5514,12 @@ const catalogRoute = async function (req, res) {
       }
     }
 
-
+    if (hybridCursor && responseData?.metas?.length) {
+      const { writeCursor } = require('./lib/catalogPagination');
+      await writeCursor(hybridCursor.key, {
+        served: hybridCursor.skip + responseData.metas.length, upstreamPage: hybridCursor.nextPage, pageOffset: 0,
+      });
+    }
 
     if (catalogConfig?.randomizePerPage && Array.isArray(responseData?.metas) && responseData.metas.length > 1) {
       responseData = req.params.forJellyfin === '1'
