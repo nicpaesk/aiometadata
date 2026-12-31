@@ -5350,7 +5350,11 @@ const catalogRoute = async function (req, res) {
             consola.error(`[SEARCH] ${cleanId} failed: ${searchResult.error}`);
             return { metas: [], error: searchResult.error };
           }
-          return { metas: searchResult.metas || [], ...(searchResult.webSearchFailed ? { webSearchFailed: searchResult.webSearchFailed } : {}) };
+          return {
+            metas: searchResult.metas || [],
+            ...(searchResult.webSearchFailed ? { webSearchFailed: searchResult.webSearchFailed } : {}),
+            ...(searchResult.partial ? { partial: true } : {}),
+          };
         }, searchEngine, cacheOptions));
         if (outcome.skipped) {
           consola.debug(`[Search] Stopped "${searchExtraArgs.search}" (${id}), the client typed past it or disconnected`);

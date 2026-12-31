@@ -192,7 +192,7 @@ function isLikelyImdbTitleMatch(candidateName: string | undefined, candidateYear
   return false;
 }
 
-async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<string, any> = {}, method = 'GET', body: any = null, config: UserConfig = {} as UserConfig): Promise<any> {
+async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<string, any> = {}, method = 'GET', body: any = null, config: UserConfig = {} as UserConfig, signal?: AbortSignal): Promise<any> {
   if (!apiKey) throw new Error("TMDB API key is required.");
   
   const queryParams = new URLSearchParams();
@@ -206,7 +206,8 @@ async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<
   const url = `${TMDB_API_URL}${endpoint}?${queryParams.toString()}`;
 
   let attempt = 0;
-  const maxRetries = 3;
+  // Interactive searches with their own deadline must not wait through retry backoff.
+  const maxRetries = signal ? 1 : 3;
   let lastError: any;
 
   while(attempt < maxRetries) {
@@ -219,7 +220,7 @@ async function makeTmdbRequest(endpoint: string, apiKey: string, params: Record<
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         dispatcher: dispatcher,
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(15000)
+        signal: signal ?? AbortSignal.timeout(15000)
       });
 
       const responseTime = Date.now() - startTime;
@@ -638,12 +639,12 @@ export async function tvCredits(params: any, config: UserConfig) {
   );
 }
 
-export async function searchMovie(params: any, config: UserConfig) {
+export async function searchMovie(params: any, config: UserConfig, signal?: AbortSignal) {
   const startTime = Date.now();
   const query = params.query || 'unknown';
   consola.info(`[TMDB] Starting movie search for: "${query}"`);
   
-  const result = await makeTmdbRequest('/search/movie', getApiKey(config), params, 'GET', null, config);
+  const result = await makeTmdbRequest('/search/movie', getApiKey(config), params, 'GET', null, config, signal);
   
   const searchTime = Date.now() - startTime;
   const resultCount = result?.results?.length || 0;
@@ -709,8 +710,8 @@ export async function personTvCredits(params: any, config: UserConfig) {
   );
 }
 
-export async function find(params: any, config: UserConfig) {
-  return makeTmdbRequest(`/find/${params.id}`, getApiKey(config), { external_source: params.external_source }, 'GET', null, config);
+export async function find(params: any, config: UserConfig, signal?: AbortSignal) {
+  return makeTmdbRequest(`/find/${params.id}`, getApiKey(config), { external_source: params.external_source }, 'GET', null, config, signal);
 }
 
 export async function collectionInfo(params: any, config: UserConfig) {

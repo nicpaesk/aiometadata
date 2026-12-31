@@ -290,7 +290,7 @@ async function cachedTmdbGone(type: string, mapping: any, config: any, resolvedF
   return false;
 }
 
-async function resolveAllIds(stremioId: string, type: string, config: any, prefetchedIds: Record<string, any> = {}, targetProviders: string[] = []): Promise<AllIds | null> {
+async function resolveAllIds(stremioId: string, type: string, config: any, prefetchedIds: Record<string, any> = {}, targetProviders: string[] = [], tmdbOnlySignal?: AbortSignal): Promise<AllIds | null> {
   const startTime = Date.now();
   const resolvedFrom = currentIndexes();
   performanceStats.totalResolutions++;
@@ -430,7 +430,9 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
   performanceStats.apiCallsRequired++;
   const apiStartTime = Date.now();
   try {
-    if (allIds.imdbId && !allIds.tmdbId && !allIds.tvdbId && !listedAsOtherKind) {
+    // A time-bounded IMDb → TMDB lookup uses the local maps and cache as usual
+    // but goes straight to TMDB find on a miss, without waiting on Cinemeta.
+    if (!tmdbOnlySignal && allIds.imdbId && !allIds.tmdbId && !allIds.tvdbId && !listedAsOtherKind) {
       let cinemetaIds = await getExternalIdsFromImdb(allIds.imdbId, type);
       // Cinemeta can answer an IMDb id of the other kind with an unrelated title's ids; TMDB naming another IMDb id for
       // its TMDB id rules out the whole answer, its TVDB id with it.
@@ -485,7 +487,7 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
         const tmdbFindStartTime = Date.now();
         logger.debug(`[Secondary API] TMDB find by IMDB - targetProviders: [${targetProviders.join(', ')}]`);
         secondaryPromises.push(
-            moviedb.find({ id: allIds.imdbId, external_source: 'imdb_id' }, config)
+            moviedb.find({ id: allIds.imdbId, external_source: 'imdb_id' }, config, tmdbOnlySignal)
                 .then((res: any) => {
                     const duration = Date.now() - tmdbFindStartTime;
                     const tmdbId = (type === 'movie' ? res.movie_results?.[0]?.id

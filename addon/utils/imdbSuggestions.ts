@@ -51,7 +51,8 @@ function normalizeQuery(query: string): string {
 export async function fetchImdbSuggestions(
   type: string,
   query: string,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<ImdbSuggestion[]> {
   const normalized = normalizeQuery(query);
   if (!normalized) return [];
@@ -59,7 +60,7 @@ export async function fetchImdbSuggestions(
   const allowed = TITLE_QIDS[type === 'movie' ? 'movie' : 'series'];
   const url = `${SUGGESTION_BASE}/${encodeURIComponent(normalized)}.json?includeVideos=0`;
 
-  const response: any = await httpGet(url, { timeout: timeoutMs });
+  const response: any = await httpGet(url, { timeout: timeoutMs, signal });
   const entries = response?.data?.d;
 
   if (!Array.isArray(entries)) {
