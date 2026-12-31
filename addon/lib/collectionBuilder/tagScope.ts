@@ -27,6 +27,12 @@ export function tagsAllow(scope: TagScope, tags: unknown): boolean {
   return show.length === 0 || show.some((tag) => own.has(tag.toLowerCase()));
 }
 
+/** Search follows tag selection only once the owner has tagged a search catalog. */
+export function searchCarriesTag(scope: TagScope, searchTags: Record<string, string[]> | undefined, id: string): boolean {
+  const tagged = Object.values(searchTags || {}).some((list) => Array.isArray(list) && list.length > 0);
+  return !tagged || tagsAllow(scope, searchTags?.[id]);
+}
+
 /** A stable spelling of the scope, for cache keys and ETags. */
 export function tagScopeKey(scope: TagScope): string {
   const side = (tags: readonly string[] | undefined) => [...lowered(tags)].sort().join(',');

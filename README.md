@@ -127,6 +127,14 @@ Present a configuration as a Jellyfin server, so Jellyfin clients browse your ca
 
 All configuration is managed via the `/configure` UI and saved per-user (UUID) in the database.
 
+### Movie Themes
+
+Turn on **Movie Themes** in Search Settings to add a collection to matching movie searches in clients that support addon collections. Leave Catalog Only mode off, provide TMDB access, and refresh the installed manifest. Any enabled Movies Search provider works. The setting is off by default.
+
+Try `christmas movies`, `end of world movies`, or any TMDB keyword such as `time travel`. The addon checks its local keyword index and only requests Discover pages when you open the collection. All themes share a hidden source catalog. Opening one leaves your saved catalogs and Home unchanged.
+
+Themes follow your content restrictions and Hide Watched settings. Enable **Include watched movies in themes** to let AIOStreams filter by the active profile’s history while other catalogs keep their usual settings.
+
 ---
 
 ## 🔌 API & Endpoints

@@ -301,6 +301,7 @@ function getManifestFingerprint(config: AppConfig): string {
       searchDisplayTypes: config.search?.searchDisplayTypes,
       searchOrder: config.search?.searchOrder,
       ai_enabled: config.search?.ai_enabled,
+      movieThemes: config.search?.movieThemes === true,
     },
   });
 }

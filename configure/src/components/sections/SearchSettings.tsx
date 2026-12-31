@@ -568,6 +568,44 @@ export function SearchSettings() {
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle>Movie Themes</CardTitle>
+              <CardDescription>
+                Search for a TMDB keyword like “christmas movies” or “time travel” to browse a collection alongside movie results in compatible clients. Requires TMDB access.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <SettingRow
+                htmlFor="movie-themes"
+                label="Enable Movie Themes"
+                description={config.catalogModeOnly ? 'Turn off Catalog Only mode so clients can open collections.' : 'Works with any enabled Movies Search provider.'}
+                control={
+                  <Switch
+                    id="movie-themes"
+                    disabled={config.catalogModeOnly}
+                    checked={config.search.movieThemes === true}
+                    onCheckedChange={movieThemes => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemes } }))}
+                  />
+                }
+              />
+              {config.search.movieThemes && !config.catalogModeOnly && (
+                <SettingRow
+                  htmlFor="movie-themes-watched"
+                  label="Include watched movies in themes"
+                  description="Override Hide Watched only for these collections so a client like AIOStreams can filter by profile."
+                  control={
+                    <Switch
+                      id="movie-themes-watched"
+                      checked={config.search.movieThemesIncludeWatched === true}
+                      onCheckedChange={movieThemesIncludeWatched => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemesIncludeWatched } }))}
+                    />
+                  }
+                />
+              )}
+            </CardContent>
+          </Card>
+
           {/* AI Search */}
           <Card>
             <CardHeader>

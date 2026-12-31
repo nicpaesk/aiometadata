@@ -35,6 +35,7 @@ export interface ResolvedTmdbKeyword {
 }
 
 const entriesByNormalizedName = new Map<string, ResolvedTmdbKeyword>();
+let entriesById: Map<number, ResolvedTmdbKeyword> | undefined;
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
 let lastExportDate: string | null = null;
@@ -199,6 +200,7 @@ async function loadKeywordExport(): Promise<KeywordIndexPayload> {
 
 function rebuildIndex(payload: KeywordIndexPayload): void {
   entriesByNormalizedName.clear();
+  entriesById = undefined;
   loadedKeywordCount = 0;
 
   for (const entry of payload.entries || []) {
@@ -233,16 +235,28 @@ export async function initializeTmdbKeywordIndex(): Promise<void> {
 }
 
 export async function resolveTmdbKeywordByName(
-  name: string
+  name: string,
+  timeoutMs?: number
 ): Promise<ResolvedTmdbKeyword | null> {
   if (!normalizeTmdbKeywordName(name)) return null;
 
   if (!initialized) {
-    await initializeTmdbKeywordIndex();
+    const loading = initializeTmdbKeywordIndex();
+    await (timeoutMs ? withTimeout(loading, timeoutMs, 'TMDB keyword lookup') : loading);
   }
 
   const normalized = normalizeTmdbKeywordName(name);
   return entriesByNormalizedName.get(normalized) || null;
+}
+
+/** Allocate a reverse lookup only on instances that open a keyword by ID. */
+export async function resolveTmdbKeywordById(id: number): Promise<ResolvedTmdbKeyword | null> {
+  if (!initialized) await initializeTmdbKeywordIndex();
+  if (!entriesById) {
+    entriesById = new Map();
+    for (const keyword of entriesByNormalizedName.values()) entriesById.set(keyword.id, keyword);
+  }
+  return entriesById.get(id) ?? null;
 }
 
 const patternPreviews = new LRUCache<string, { count: number; sample: string[] }>({ max: 200 });

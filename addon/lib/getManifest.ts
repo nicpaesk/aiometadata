@@ -13,7 +13,8 @@ import catalogTypesJson from "../static/catalog-types.json";
 import { PLAYBACK_MANIFEST_EVENTS, WATCH_STATE_PUSH_EVENTS, WATCH_STATE_VERSION } from "./playbackHandler";
 import { watchStatePullTtl } from "./watchState";
 import { collectionCatalogs, collectionsServed, COLLECTION_CATALOG_PREFIX, COLLECTION_META_PREFIX } from "./collectionBuilder/aiostreamsCollections";
-import { tagsAllow, type TagScope } from "./collectionBuilder/tagScope";
+import { searchCarriesTag, tagsAllow, type TagScope } from "./collectionBuilder/tagScope";
+import { movieThemesEnabled, movieThemeSource, THEME_PREFIX } from "./movieThemes";
 import { configCatalogFor, placeCollections } from "./collectionBuilder/homeOrder";
 import { similarCatalogs } from "./similarCatalog";
 import { holderCards, rowOwner, servesCatalog, withAccountOwner } from "./accounts";
@@ -1666,11 +1667,7 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
     // Search catalogs follow tags only once one of them is tagged, so an
     // install naming tags keeps its search until the owner sorts search too.
     const searchTags: Record<string, string[]> = config.search?.tags && typeof config.search.tags === 'object' ? config.search.tags : {};
-    const searchIsTagged = Object.values(searchTags).some((list) => Array.isArray(list) && list.length > 0);
-    const searchCarriesTag = (searchId: string): boolean => {
-      if (!searchIsTagged) return true;
-      return tagsAllow(tagScope, searchTags[searchId]);
-    };
+    const visibleSearch = (id: string) => searchCarriesTag(tagScope, searchTags, id);
 
     searchCatalogConfigs
       .sort((a, b) => {
@@ -1680,7 +1677,7 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
         const bPos = bIndex === -1 ? Infinity : bIndex;
         return aPos - bPos;
       })
-      .filter(config => config.enabled && searchCarriesTag(config.id))
+      .filter(config => config.enabled && visibleSearch(config.id))
       .forEach(config => {
         let catalogId: string;
         if (config.provider === 'gemini.search') {
@@ -1703,7 +1700,7 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
         providerId.startsWith('mal.search') &&
         engineEnabled[providerId] !== false
     );
-    if (isMalSearchInUse && (searchCarriesTag('anime_series') || searchCarriesTag('anime_movie'))) {
+    if (isMalSearchInUse && (visibleSearch('anime_series') || visibleSearch('anime_movie'))) {
       const searchVAAnime = {
         id: "mal.va_search",
         type: "anime",
@@ -1751,6 +1748,8 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
     (catalog: any) => catalog.id.slice(COLLECTION_CATALOG_PREFIX.length)
   );
   catalogs.push(...similarCatalogs(config));
+  const serveThemes = movieThemesEnabled(config, tagScope);
+  if (serveThemes) catalogs.push(movieThemeSource());
 
   const nameSuffix = process.env.ADDON_NAME_SUFFIX || "";
   const baseName = config.addonName || (nameSuffix ? `AIOMetadata ${nameSuffix}` : "AIOMetadata");
@@ -1795,7 +1794,7 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
         }
       : {}),
     types: ["movie", "series", "anime.movie", "anime.series", "anime", "Trakt", "collection", ...(config.catalogModeOnly ? [] : ["person"])],
-    idPrefixes: ["tmdb:", "tt", "tvdb:", "mal:", "tvmaze:", "kitsu:", "anidb:", "anilist:", "tvdbc:", "upnext_", "unwatched_", "mdblist_upnext_", "pmdb_resume_", "simkl_upnext_", "aiom.error.", ...(collectionsServed(config) ? [COLLECTION_META_PREFIX] : [])],
+    idPrefixes: ["tmdb:", "tt", "tvdb:", "mal:", "tvmaze:", "kitsu:", "anidb:", "anilist:", "tvdbc:", "upnext_", "unwatched_", "mdblist_upnext_", "pmdb_resume_", "simkl_upnext_", "aiom.error.", ...(collectionsServed(config) ? [COLLECTION_META_PREFIX] : []), ...(serveThemes ? [THEME_PREFIX] : [])],
     stremioAddonsConfig: {
       "issuer": "https://stremio-addons.net",
       "signature": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..3_iKJ-pKhR-LclfTPxvyag.uY747PgjymdL0OMdZrE7HTOVG-8nNWC-LrlJ5tCXm2i2FioXv_ismzWV0_XsLl0Me9cW9D3xog6d4tSHDY8Pe27mbIylUb61MS4VVqg_sFZXUVon2le-fRFrtmMnIqCF.oyYRDftPN2sohMpDMbMbYg"

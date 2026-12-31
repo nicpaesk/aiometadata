@@ -17,6 +17,7 @@ const { cursorKey, cursorAudience, resolveStartPage, fillFilteredPage, fillOnce,
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
+const { THEME_PREFIX, THEME_CATALOG, movieThemesEnabled, movieThemeForQuery, movieThemeMeta, movieThemeCatalog } = require("./lib/movieThemes");
 const { getManifest, resolveManifestTags, DEFAULT_LANGUAGE } = require("./lib/getManifest");
 const { resolveInstallFilters, uniformTagRating, allowsUnrated, scopeTagsToCatalog } = require("./utils/ageRating");
 const { withTagExclusions } = require("./utils/tagExclusions");
@@ -5098,6 +5099,16 @@ const catalogRoute = async function (req, res) {
     c.id === id && (c.type === type || c.displayType === type)
   );
 
+  const extraArgs: any = extra
+    ? Object.fromEntries(new URLSearchParams(req.url.split("/").pop().split("?")[0].slice(0, -5)).entries())
+    : {};
+  const themes = (id === THEME_CATALOG || id === 'search.movie')
+    && movieThemesEnabled(config, { show: requestTags, hide: hiddenTagsOf(req) });
+  if (id === THEME_CATALOG) {
+    catalogConfig = themes && type === 'movie' && await movieThemeCatalog(extraArgs.genre, config);
+    if (!catalogConfig) return res.json({ metas: [] });
+  }
+
   let cleanId = id;
 
   if (id.startsWith('search.') || id.startsWith('people_search.')) {
@@ -5167,13 +5178,8 @@ const catalogRoute = async function (req, res) {
 
   // Pass config to req for ETag generation
   req.userConfig = config;
-  let extraArgs: any = {};
-  if (extra) {
-    extraArgs = Object.fromEntries(new URLSearchParams(req.url.split("/").pop().split("?")[0].slice(0, -5)).entries());
-  }
   const cacheWrapper = cacheWrapCatalog;
 
-  extraArgs = extraArgs || {};
   // A client following the manifest sends the genre it leads with; one that
   // leaves the genre out gets the same page, and the entry the warmer wrote.
   if (!extraArgs.genre && catalogConfig?.showInHome === false) {
@@ -5221,6 +5227,7 @@ const catalogRoute = async function (req, res) {
   
   try {
     let responseData;
+    let themePreview = null;
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
     let filtersAlreadyApplied = false;
@@ -5285,6 +5292,16 @@ const catalogRoute = async function (req, res) {
       config._currentSearchType = searchType;
       config._currentSearchCatalogId = originalSearchId;
       config._searchLight = extraArgs.light === '1';
+
+      if (themes && req.params.forJellyfin !== '1') {
+        const theme = movieThemeForQuery(extraArgs.search || '', config);
+        // A client counts the extra preview in its skip, the title provider does not.
+        if (Number(extraArgs.skip) > 0) {
+          if (await theme) extraArgs.skip = String(Math.max(1, Number(extraArgs.skip) - 1));
+        } else {
+          themePreview = theme;
+        }
+      }
 
       // Compute search-specific page size based on the provider's actual results per page
       let searchPageSize = 20; // default (TMDB, Kitsu)
@@ -5361,6 +5378,12 @@ const catalogRoute = async function (req, res) {
         let metas = [];
         const args = [actualType, language, page];
         switch (cleanId) {
+          case THEME_CATALOG: {
+            // Keep the keyword in the page/cache key, never pass it as a TMDB genre.
+            const scoped = { ...config, catalogs: [catalogConfig, ...(config.catalogs || [])] };
+            metas = (await getCatalog('movie', language, page, catalogConfig.id, undefined, scoped, userUUID)).metas;
+            break;
+          }
           case "tmdb.trending":
             //consola.debug(`[CATALOG ROUTE 2] tmdb.trending called with type=${actualType}, language=${language}, page=${page}`);
             metas = (await getTrending(...args, genreName, config, userUUID, false)).metas;
@@ -5618,6 +5641,12 @@ const catalogRoute = async function (req, res) {
       if (metas !== responseData.metas) responseData = { ...responseData, metas };
     }
 
+    // Keep collection previews out of movie filters, enrichment and the shared title search cache.
+    const themeCard = await themePreview;
+    if (themeCard && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
+      responseData = { ...responseData, metas: [themeCard, ...responseData.metas] };
+    }
+
     const httpCacheOpts = { cacheMaxAge: 0, staleRevalidate: 5 * 60 }; // No cache for regular catalogs, 5 min stale-while-revalidate
     respond(req, res, responseData, httpCacheOpts);
 
@@ -5696,14 +5725,18 @@ const metaRoute = async function (req, res) {
 
   {
     const { collectionMeta, COLLECTION_META_PREFIX } = require('./lib/collectionBuilder/aiostreamsCollections');
-    if (stremioId.startsWith(COLLECTION_META_PREFIX)) {
+    const theme = stremioId.startsWith(THEME_PREFIX);
+    if (theme || stremioId.startsWith(COLLECTION_META_PREFIX)) {
       const { profileForViewer, scopeConfigToProfile } = require('./lib/jellyfin/profiles');
       const profile = profileForViewer(config, userUUID, req.query.viewer);
       if (profile === undefined) return refuseUnknownViewer(res, 'Meta', userUUID, req.query.viewer, 'debug');
       if (profile) setViewerTags(req, profile);
       const viewerConfig = profile?.id ? withViewerAccounts(config, scopeConfigToProfile(config, userUUID, profile.id)) : config;
       const { tags } = resolveManifestTags(config, tagQueryOf(req));
-      const meta = await collectionMeta(userUUID, viewerConfig, { show: tags, hide: hiddenTagsOf(req) }, stremioId);
+      const scope = { show: tags, hide: hiddenTagsOf(req) };
+      const meta = theme
+        ? type === 'movie' && movieThemesEnabled(viewerConfig, scope) && await movieThemeMeta(stremioId, applyRatingOverrides(viewerConfig, req, userUUID))
+        : await collectionMeta(userUUID, viewerConfig, scope, stremioId);
       if (!meta) return res.status(404).send({ error: "Collection not found" });
       req.userConfig = config;
       return respond(req, res, { meta });
