@@ -135,9 +135,12 @@ Only matching IDs count, so remakes with the same title stay separate. A
 suggestion needs resolvable metadata to appear. Enter `tt0068646` or `tmdb:238`
 for a direct lookup. Numeric titles such as `1917` still use title search.
 
-If a search service fails, the other can still supply results. Self-hosters can
-adjust the independent `IMDB_SUGGESTION_TIMEOUT_MS` and `HYBRID_TMDB_TIMEOUT_MS`
-limits (both default to 5000 ms).
+If a search service fails, the other can still supply results. When TMDB
+details are unavailable, a matching IMDb ID can supply a card via Cinemeta.
+That fallback is disabled when digital availability or excluded TMDB keywords
+must be checked. Self-hosters can adjust the independent
+`IMDB_SUGGESTION_TIMEOUT_MS` and `HYBRID_TMDB_TIMEOUT_MS` limits (each request
+stage defaults to 5000 ms).
 
 ---
 

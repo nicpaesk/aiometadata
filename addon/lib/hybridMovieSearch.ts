@@ -82,3 +82,21 @@ export function imdbMovieCard(imdbId: string, meta: any, includeAdult: boolean) 
   return { id: imdbId, imdb_id: imdbId, type: 'movie', name, genres, poster, background, logo, year,
     releaseInfo, released, description, runtime, certification, imdbRating };
 }
+
+/** Details fetched in verified-only mode have not been enriched by title.
+ * Missing IDs are normal on TMDB-exclusive films. Keep a provider lookup's
+ * known mapping, but never invent an ID from the movie name or year. */
+export function hybridMovieIds(details: any, matchedImdbId?: string) {
+  const imdbId = [details.external_ids?.imdb_id, details.imdb_id, matchedImdbId]
+    .find(id => typeof id === 'string' && /^tt\d{7,8}$/.test(id));
+  return { tmdbId: details.id, imdbId, tvdbId: details.external_ids?.tvdb_id };
+}
+
+/** A missing card is not enough to justify a retry. The ordinary hydration
+ * path deliberately drops adult, unreleased and otherwise filtered movies. */
+export function needsImdbFallback(row: MovieMatch, failedDetails: Set<number>, config: any): boolean {
+  if (!row.imdbId || (row.tmdbId && !failedDetails.has(row.tmdbId))) return false;
+  if (!config.includeAdult && row.media?.adult) return false;
+  // Cinemeta cannot establish digital availability or TMDB exclusion keywords.
+  return !config.hideUnreleasedDigitalSearch && !config.exclusionTmdbKeywords?.length;
+}

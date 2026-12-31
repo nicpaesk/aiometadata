@@ -377,7 +377,9 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
 
 
     let cachedMapping = listedAsOtherKind ? null : await redisIdCache.getCachedIdMapping(type, allIds.tmdbId, allIds.tvdbId, allIds.imdbId, allIds.tvmazeId);
-    if (cachedMapping && !allIds.tmdbId && await cachedTmdbGone(type, cachedMapping, config, resolvedFrom)) {
+    // Hybrid search reads the actual movie next, under its own deadline.
+    // Avoid a second, unbounded detail request for an older cached mapping.
+    if (!tmdbOnlySignal && cachedMapping && !allIds.tmdbId && await cachedTmdbGone(type, cachedMapping, config, resolvedFrom)) {
       await redisIdCache.forgetIdMapping(type, cachedMapping);
       cachedMapping = null;
     }

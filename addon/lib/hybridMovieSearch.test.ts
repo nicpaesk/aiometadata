@@ -2,7 +2,7 @@
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { directMovieId, fuseMovies, hybridPage, imdbMovieCard, type MovieMatch } from './hybridMovieSearch';
+import { directMovieId, fuseMovies, hybridMovieIds, hybridPage, imdbMovieCard, needsImdbFallback, type MovieMatch } from './hybridMovieSearch';
 
 const tmdb = (tmdbId: number) => ({ tmdbId, media: { title: 'Dune' } });
 const suggestions = [
@@ -89,4 +89,34 @@ test('IMDb-only fallback uses a matching movie, respects adult settings and omit
   assert.equal(imdbMovieCard(id, { ...meta, adult: true }, false), null);
   assert.equal(imdbMovieCard(id, { ...meta, genres: ['Adult'] }, false), null);
   assert.ok(imdbMovieCard(id, { ...meta, adult: true }, true));
+});
+
+test('same-year titles retain distinct identities and explicit provider IDs take precedence', () => {
+  const film = { title: 'The Return', release_date: '2021-11-05' };
+  const shared = hybridMovieIds({ ...film, id: 501, external_ids: { imdb_id: 'tt1234567' } }, 'tt1234568');
+  const exclusive = hybridMovieIds({ ...film, id: 502, imdb_id: null });
+  assert.equal(shared.imdbId, 'tt1234567');
+  assert.equal(exclusive.imdbId, undefined);
+  assert.equal(hybridMovieIds({ id: 503, imdb_id: 'tt?' }).imdbId, undefined);
+  const hits = fuseMovies([{ imdbId: 'tt1234567' }], [shared, exclusive]);
+  assert.deepEqual(hits.map(item => item.tmdbId), [501, 502]);
+});
+
+test('retry an unavailable mapped movie by IMDb ID, never an intentionally omitted result', () => {
+  const [unavailable, filtered] = suggestions;
+  const failed = new Set([unavailable.tmdbId]);
+  assert.equal(needsImdbFallback(unavailable, failed, {}), true);
+  assert.equal(needsImdbFallback(filtered, failed, {}), false);
+  assert.equal(needsImdbFallback({ tmdbId: unavailable.tmdbId }, failed, {}), false);
+  assert.equal(needsImdbFallback({ imdbId: 'tt1234567' }, failed, {}), true);
+});
+
+test('fallback cannot bypass known adult, digital release or TMDB keyword exclusions', () => {
+  const [movie] = suggestions;
+  const failed = new Set([movie.tmdbId]);
+  const adult = { ...movie, media: { adult: true } };
+  assert.equal(needsImdbFallback(adult, failed, {}), false);
+  assert.equal(needsImdbFallback(adult, failed, { includeAdult: true }), true);
+  assert.equal(needsImdbFallback(movie, failed, { hideUnreleasedDigitalSearch: true }), false);
+  assert.equal(needsImdbFallback(movie, failed, { exclusionTmdbKeywords: ['war'] }), false);
 });
