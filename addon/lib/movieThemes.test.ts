@@ -46,6 +46,8 @@ function loadKeywords() {
       { id: 280112, name: 'marie' }, { id: 330497, name: 'mary' }, { id: 371802, name: 'marines' },
       { id: 900003, name: 'råven' }, { id: 900004, name: 'ráven' },
       { id: 900005, name: '☆' },
+      { id: 900006, name: 'avalar' }, { id: 900007, name: 'snowing' },
+      { id: 900008, name: 'melancholic' }, { id: 900009, name: 'watchman' },
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
@@ -309,7 +311,9 @@ test('apply canonical preferences to corrected spellings, stopping on ambiguous 
     assert.equal(await movieThemeForQuery(query, blocked), null);
   }
   assert.equal(await movieThemeForQuery('movies about maries', config), null);
-  assert.equal(await movieThemeForQuery('christmqs', config), null);
+  for (const q of ['christmqs', 'avatar movies', 'knowing films', 'films about watchmen', 'melancholia movies']) {
+    assert.equal(await movieThemeForQuery(q, config), null, q);
+  }
   assert.equal((await movieThemeForQuery('christmqs movies', config))?.id, 'aiom.theme:207317');
 });
 

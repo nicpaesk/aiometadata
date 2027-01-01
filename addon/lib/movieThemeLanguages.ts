@@ -66,6 +66,8 @@ const labels = {
   },
 } satisfies Record<string, Record<string, string>>;
 
+export const translatedTopics = Object.keys(labels).map(normalize);
+
 function locale(language = '') {
   return (language || '').split(/[-_]/)[0].toLowerCase();
 }

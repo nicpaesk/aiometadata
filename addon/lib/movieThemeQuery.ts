@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
-import { localizedTopic } from './movieThemeLanguages';
+import { localizedTopic, translatedTopics } from './movieThemeLanguages';
 import { keywordSpelling, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 
 type Lookup = (key: string) => ResolvedTmdbKeyword | null;
@@ -52,6 +52,11 @@ function singulars(key: string): string[] {
   return forms;
 }
 
+// A substitution is particularly prone to changing a valid title into
+// a different word ("Knowing" -> "snowing"). Only propose known themes
+// or their aliases. Less speculative transpositions still use the full index.
+const substitutionTargets = new Set([...aliases.keys(), ...aliases.values(), ...translatedTopics]);
+
 // A small, bounded set of exact map probes for explicit theme requests only.
 // Never scan the export, drop a word or guess between two different matches.
 function* corrections(key: string) {
@@ -67,7 +72,10 @@ function* corrections(key: string) {
       }
       for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
         yield left + letter + right;
-        if (i < end && letter !== key[i]) yield left + letter + right.slice(1);
+        if (i < end && letter !== key[i]) {
+          const candidate = left + letter + right.slice(1);
+          if (substitutionTargets.has(candidate)) yield candidate;
+        }
       }
     }
   }
