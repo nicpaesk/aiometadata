@@ -54,6 +54,7 @@ function loadKeywords() {
       { id: 3625, name: 'silver' }, { id: 715, name: 'chocolate' },
       { id: 165132, name: 'greaser' }, { id: 336844, name: 'black panthers' },
       { id: 338366, name: 'vampir' }, { id: 349299, name: 'zoombie' },
+      { id: 254, name: 'france' }, { id: 10005, name: 'gremlin' },
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
@@ -388,6 +389,20 @@ test('a film name or original title wins against guesses even after a plural mov
   assert.equal((await movieThemeForSearch('Christams movies', config, []))?.id, 'aiom.theme:207317');
   assert.equal((await movieThemeForSearch('movies about time travel', config, [{ name: 'Time Travel' }]))?.id, 'aiom.theme:4379');
   assert.equal((await movieThemeForSearch('films about cats', config, []))?.id, 'aiom.theme:977');
+});
+
+test('a trailing movies word alone cannot turn an unfamiliar plural title into a different topic', async () => {
+  for (const hits of [[], [{ name: 'A different movie' }]]) {
+    for (const q of ['Gremlins movies', 'Frances films', 'Cats movies']) {
+      assert.equal(await movieThemeForSearch(q, config, hits), null, q);
+    }
+    for (const [q, id] of Object.entries({
+      'movies about gremlins': 10005, 'films about cats': 977, 'France films': 254,
+      'gremlin movies': 10005, 'zombies movies': 12377, 'vampires movies': 378031,
+    })) {
+      assert.equal((await movieThemeForSearch(q, config, hits))?.id, 'aiom.theme:' + id, q);
+    }
+  }
 });
 
 test('a provider miss is not evidence that a valid title needs a spelling edit', async () => {
