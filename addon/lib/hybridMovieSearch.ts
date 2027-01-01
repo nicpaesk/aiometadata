@@ -6,6 +6,13 @@ export interface MovieMatch {
   imdbId?: string;
   tmdbId?: number;
   media?: Record<string, any>;
+  omitted?: boolean;
+}
+
+/** Snapshot kept with the private cursor, never accepted from query parameters. */
+export interface HybridRanking {
+  first: MovieMatch[];
+  missedTmdb?: boolean;
 }
 
 const PAGE_SIZE = 20;
@@ -37,6 +44,40 @@ export function fuseMovies(imdb: MovieMatch[], tmdb: MovieMatch[]): MovieMatch[]
   const score = (entry: Ranked) => entry.ranks.reduce((sum, rank) => sum + 1 / (RRF_K + rank), 0);
   // Stable sort breaks ties by first appearance (IMDb, then TMDB), never network timing.
   return ranked.sort((a, b) => score(b) - score(a)).map(entry => entry.movie);
+}
+
+/** Reconcile the original provider lists before ranking. A missing Find result
+ * can still be resolved by details. A contradictory result must lose its vote,
+ * without discarding the independent TMDB hit, if any. Include filtered movies
+ * in this map so that their IMDb aliases cannot re-enter through Cinemeta. */
+export function verifiedMovieRanking(
+  suggestions: MovieMatch[], titles: MovieMatch[], verified: Map<number, string>,
+): MovieMatch[] {
+  const tmdbFor = new Map<string, number>();
+  // Follow provider order, independent of which details request finished first.
+  for (const { tmdbId } of [...titles, ...suggestions]) {
+    const imdbId = verified.get(tmdbId);
+    if (imdbId && !tmdbFor.has(imdbId)) tmdbFor.set(imdbId, tmdbId);
+  }
+  const matches = suggestions.map(({ imdbId, tmdbId }) => {
+    const confirmed = verified.get(tmdbId);
+    return { imdbId, tmdbId: tmdbFor.get(imdbId) ?? (confirmed && confirmed !== imdbId ? undefined : tmdbId) };
+  });
+  return fuseMovies(matches, titles.map(row => ({ ...row, imdbId: verified.get(row.tmdbId) || row.imdbId })));
+}
+
+/** Store only identifiers for already-served movies and the few fields
+ * needed to hydrate displaced rows with the same artwork languages. */
+export function snapshotRanking(first: MovieMatch[], missedTmdb = false): HybridRanking {
+  return {
+    first: first.map(({ imdbId, tmdbId, media, omitted }, index) => ({
+      imdbId, tmdbId, ...(omitted ? { omitted } : {}),
+      ...(media && index >= PAGE_SIZE ? { media: {
+        adult: media.adult, original_language: media.original_language, popularity: media.popularity,
+      } } : {}),
+    })),
+    ...(missedTmdb ? { missedTmdb } : {}),
+  };
 }
 
 /**

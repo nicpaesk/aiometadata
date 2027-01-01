@@ -1867,6 +1867,11 @@ async function cacheWrapSearch(userUUID: string, searchKey: string, method: () =
     blurThumbs: config.blurThumbs || false,
     showPrefix: config.showPrefix || false,
     hideUnreleasedDigitalSearch: config.hideUnreleasedDigitalSearch || false,
+    // Hybrid suppresses IMDb-only cards when TMDB keywords must be checked.
+    // Unlike ordinary exclusions this decision happens before the cache write.
+    ...(searchEngine === 'hybrid.search' ? {
+      hybridKeywordsRequired: !!config.exclusionTmdbKeywords?.length,
+    } : {}),
     showMetaProviderAttribution: config.showMetaProviderAttribution || false,
     displayAgeRating: config.displayAgeRating || false,
     useImdbIdForCatalogAndSearch: config.mal?.useImdbIdForCatalogAndSearch || false,

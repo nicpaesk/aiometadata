@@ -2,7 +2,10 @@
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { directMovieId, fuseMovies, hybridMovieIds, hybridPage, imdbMovieCard, needsImdbFallback, type MovieMatch } from './hybridMovieSearch';
+import {
+  directMovieId, fuseMovies, hybridMovieIds, hybridPage, imdbMovieCard, needsImdbFallback,
+  snapshotRanking, verifiedMovieRanking, type MovieMatch,
+} from './hybridMovieSearch';
 
 const tmdb = (tmdbId: number) => ({ tmdbId, media: { title: 'Dune' } });
 const suggestions = [
@@ -119,4 +122,54 @@ test('fallback cannot bypass known adult, digital release or TMDB keyword exclus
   assert.equal(needsImdbFallback(adult, failed, { includeAdult: true }), true);
   assert.equal(needsImdbFallback(movie, failed, { hideUnreleasedDigitalSearch: true }), false);
   assert.equal(needsImdbFallback(movie, failed, { exclusionTmdbKeywords: ['war'] }), false);
+});
+
+test('a late detail match prevents a rejected title from returning by IMDb alias', () => {
+  const [movie] = suggestions;
+  const matches = verifiedMovieRanking([{ imdbId: movie.imdbId }], [tmdb(movie.tmdbId)],
+    new Map([[movie.tmdbId, movie.imdbId]]));
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].tmdbId, movie.tmdbId);
+  assert.equal(needsImdbFallback(matches[0], new Set(), {}), false);
+  assert.equal(needsImdbFallback({ imdbId: movie.imdbId }, new Set(), { exclusionTmdbKeywords: ['war'] }), false);
+});
+
+test('conflicting mappings cannot change a direct IMDb identity or give a different title an extra vote', () => {
+  const [a, b] = suggestions;
+  const verified = new Map([[a.tmdbId, b.imdbId]]);
+  const [direct] = verifiedMovieRanking([a], [], verified);
+  assert.equal(direct.imdbId, a.imdbId);
+  assert.equal(direct.tmdbId, undefined);
+  const hits = verifiedMovieRanking([a], [tmdb(77), tmdb(a.tmdbId)], verified);
+  assert.deepEqual(hits.map(hit => hit.tmdbId), [undefined, 77, a.tmdbId]);
+  assert.equal(hits[2].imdbId, b.imdbId);
+});
+
+test('resolved details can replace a stale mapping with the correct TMDB movie', () => {
+  const [a, b] = suggestions;
+  const verified = new Map([[a.tmdbId, b.imdbId], [b.tmdbId, a.imdbId]]);
+  const hits = verifiedMovieRanking([a], [tmdb(a.tmdbId), tmdb(b.tmdbId)], verified);
+  assert.deepEqual(hits.map(hit => hit.tmdbId), [b.tmdbId, a.tmdbId]);
+});
+
+test('saved order survives a provider changing availability and preserves displaced entries on replay', async () => {
+  const read = async (n: number) => Array.from({ length: 20 }, (_, i) => tmdb((n - 1) * 20 + i + 1));
+  for (const imdb of [[], suggestions]) {
+    const first = fuseMovies(imdb, await read(1));
+    const ranking = JSON.parse(JSON.stringify(snapshotRanking(first)));
+    const next = await hybridPage(2, ranking.first, read);
+    assert.deepEqual(next, await hybridPage(2, ranking.first, read));
+    assert.equal(next[0].tmdbId, 21 - imdb.length);
+    const ids = [...await hybridPage(1, first, read), ...next].map(row => row.tmdbId);
+    assert.equal(new Set(ids).size, 40);
+    assert.ok(ids.includes(20));
+    assert.equal(ranking.first[0].media, undefined);
+  }
+});
+
+test('a failed later raw page cannot silently consume displaced titles', async () => {
+  const first = fuseMovies(suggestions, Array.from({ length: 20 }, (_, i) => tmdb(i + 1)));
+  await assert.rejects(hybridPage(2, first, async () => { throw new Error('unavailable'); }), /unavailable/);
+  const recovered = await hybridPage(2, first, async () => [tmdb(21)]);
+  assert.deepEqual(recovered.map(row => row.tmdbId), [19, 20, 21]);
 });

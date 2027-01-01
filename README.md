@@ -138,7 +138,11 @@ for a direct lookup. Numeric titles such as `1917` still use title search.
 If a search service fails, the other can still supply results. When TMDB
 details are unavailable, a matching IMDb ID can supply a card via Cinemeta.
 That fallback is disabled when digital availability or excluded TMDB keywords
-must be checked. Self-hosters can adjust the independent
+must be checked. Verified details take priority over conflicting mappings, and
+an excluded movie stays excluded under its matching IMDb ID. The addon saves
+the initial ranking with each continuation so a recovering provider cannot
+shift the next page. Incomplete results are retried after two minutes and sent
+with `Cache-Control: no-store`. Self-hosters can adjust the independent
 `IMDB_SUGGESTION_TIMEOUT_MS` and `HYBRID_TMDB_TIMEOUT_MS` limits (each request
 stage defaults to 5000 ms).
 

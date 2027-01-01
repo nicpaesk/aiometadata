@@ -13,7 +13,8 @@ const addon = express();
 
 const { getCatalog } = require("./lib/getCatalog");
 const { applyCatalogFilters, catalogFiltersActive, withUnreleased } = require("./utils/catalogFilters");
-const { cursorKey, cursorAudience, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+const { cursorKey, cursorAudience, readCursor, writeCursor, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+import type { HybridRanking } from './lib/hybridMovieSearch';
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
@@ -598,7 +599,7 @@ const respond = function (req, res, data, opts?) {
   
   // Force aggressive cache control for meta routes (final override)
   if (req.route && req.route.path && (req.route.path.includes('/meta/') || req.route.path.includes('/catalog/'))) {
-    res.setHeader('Cache-Control', res.locals.searchSuperseded ? 'no-store' : 'no-cache, must-revalidate, max-age=0');
+    res.setHeader('Cache-Control', res.locals.searchSuperseded || res.locals.partialSearch ? 'no-store' : 'no-cache, must-revalidate, max-age=0');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
   }
@@ -5224,7 +5225,7 @@ const catalogRoute = async function (req, res) {
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
     let filtersAlreadyApplied = false;
-    let hybridCursor: { key: string; skip: number; nextPage: number } | undefined;
+    let hybridCursor: { key: string; skip: number; nextPage: number; ranking?: HybridRanking } | undefined;
 
       if (cleanId === 'search' || cleanId === 'gemini.search' || cleanId === 'people_search') {
       let originalSearchId = null;
@@ -5310,12 +5311,15 @@ const catalogRoute = async function (req, res) {
         const { viewerProfile } = require('./lib/jellyfin/viewer');
         const { accountOwner } = require('./lib/accounts');
         const audience = cursorAudience(viewerProfile() || accountOwner(config), config._ratingOverride, requestTags);
-        const scope = stableStringify([searchExtraArgs, language, config.configVersion, config.ageRating,
-          config.allowUnratedContent, config.includeAdult, config.hideUnreleasedDigitalSearch]);
+        const { contentFilterPrint } = require('./utils/catalogFilters');
+        const scope = stableStringify([searchExtraArgs, language, config.configVersion, contentFilterPrint(config),
+          config.includeAdult, config.hideUnreleasedDigitalSearch]);
         const key = cursorKey(userUUID, searchEngine, searchType, crypto.createHash('sha256').update(scope).digest('hex'), audience);
-        const position = await resolveStartPage(key, skip, searchPage);
-        searchPage = position.startPage;
-        if (position.matched) hybridCursor = { key, skip, nextPage: searchPage + 1 };
+        const previous = skip > 0 ? await readCursor(key, skip) : null;
+        if (previous) searchPage = previous.upstreamPage;
+        if (skip === 0 || previous) {
+          hybridCursor = { key, skip, nextPage: searchPage + 1, ranking: previous?.hybridRanking };
+        }
       }
       if (searchPage > 1) searchExtraArgs.page = searchPage;
 
@@ -5337,13 +5341,16 @@ const catalogRoute = async function (req, res) {
         responseData = { metas: [] };
       } else {
         // Use search-specific cache wrapper
-        const searchKey = `${cleanId}:${originalSearchId}:${searchType}:${stableStringify(searchExtraArgs)}`;
+        // Two readers can have different displaced rows after a provider recovers.
+        const rankingKey = hybridCursor?.ranking
+          ? ':' + crypto.createHash('sha256').update(JSON.stringify(hybridCursor.ranking)).digest('hex') : '';
+        const searchKey = `${cleanId}:${originalSearchId}:${searchType}:${stableStringify(searchExtraArgs)}${rankingKey}`;
         const claim = searchPage === 1 && req.params.forJellyfin !== '1'
           ? claimSearch(req, id, actualType, String(searchExtraArgs.search ?? ''))
           : null;
 
         const outcome = await runClaimedSearch(claim, () => cacheWrapSearch(userUUID, searchKey, async () => {
-          const searchResult = await getSearch(cleanId, searchType, language, searchExtraArgs, config);
+          const searchResult = await getSearch(cleanId, searchType, language, searchExtraArgs, config, hybridCursor?.ranking);
           if (searchResult.error) {
             consola.error(`[SEARCH] ${cleanId} failed: ${searchResult.error}`);
             return { metas: [], error: searchResult.error };
@@ -5352,6 +5359,7 @@ const catalogRoute = async function (req, res) {
             metas: searchResult.metas || [],
             ...(searchResult.webSearchFailed ? { webSearchFailed: searchResult.webSearchFailed } : {}),
             ...(searchResult.partial ? { partial: true } : {}),
+            ...(searchResult.hybridRanking ? { hybridRanking: searchResult.hybridRanking } : {}),
           };
         }, searchEngine, cacheOptions));
         if (outcome.skipped) {
@@ -5360,6 +5368,12 @@ const catalogRoute = async function (req, res) {
           responseData = { metas: [] };
         } else {
           responseData = outcome.value;
+          if (responseData?.partial) res.locals.partialSearch = true;
+          if (responseData?.hybridRanking) {
+            const { hybridRanking, ...page } = responseData;
+            if (hybridCursor) hybridCursor.ranking = hybridRanking;
+            responseData = page;
+          }
         }
       }
       } else if (cleanId.startsWith('custom.') || cleanId.startsWith('stremthru.')) {
@@ -5514,13 +5528,6 @@ const catalogRoute = async function (req, res) {
       }
     }
 
-    if (hybridCursor && responseData?.metas?.length) {
-      const { writeCursor } = require('./lib/catalogPagination');
-      await writeCursor(hybridCursor.key, {
-        served: hybridCursor.skip + responseData.metas.length, upstreamPage: hybridCursor.nextPage, pageOffset: 0,
-      });
-    }
-
     if (catalogConfig?.randomizePerPage && Array.isArray(responseData?.metas) && responseData.metas.length > 1) {
       responseData = req.params.forJellyfin === '1'
         ? { ...responseData, randomize: true }
@@ -5640,6 +5647,14 @@ const catalogRoute = async function (req, res) {
     if (Array.isArray(responseData?.metas)) {
       const metas = await withCatalogCriticRatings(responseData.metas, config, req);
       if (metas !== responseData.metas) responseData = { ...responseData, metas };
+    }
+
+    // The next offset includes exactly the cards sent to this reader.
+    if (hybridCursor && responseData?.metas?.length) {
+      await writeCursor(hybridCursor.key, {
+        served: hybridCursor.skip + responseData.metas.length, upstreamPage: hybridCursor.nextPage, pageOffset: 0,
+        hybridRanking: hybridCursor.ranking,
+      });
     }
 
     const httpCacheOpts = { cacheMaxAge: 0, staleRevalidate: 5 * 60 }; // No cache for regular catalogs, 5 min stale-while-revalidate

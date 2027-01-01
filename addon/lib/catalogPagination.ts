@@ -5,6 +5,7 @@ import { createHash } from 'crypto';
 import { LRUCache } from 'lru-cache';
 import redis from './redisClient.js';
 import { envInt } from '../utils/envNumber';
+import type { HybridRanking } from './hybridMovieSearch';
 
 const logger = consola.withTag('CatalogPagination');
 
@@ -12,6 +13,7 @@ export interface CatalogCursor {
   served: number;
   upstreamPage: number;
   pageOffset: number;
+  hybridRanking?: HybridRanking;
 }
 
 const END_OF_LIST = Symbol('endOfList');
