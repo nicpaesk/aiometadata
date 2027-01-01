@@ -32,6 +32,7 @@ import { endOfList, ofPartialList, pageMarks, PARTIAL_LIST_TTL, withListedByType
 import { isMovieLensExploreId } from './movielensCatalogIds';
 import { getTVDBContentRatingId } from '../utils/tvdbContentRating.js';
 import { tmdbCertificationFilter } from '../utils/ageRating';
+import { excludesAdult, isAdultTmdbItem } from '../utils/adultContent';
 import { getMeta } from './getMeta.js';
 import { fetchLumiereList, lumiereApiBase, lumiereListOf } from '../utils/lumiereLists.js';
 const { getSetting }: any = require('./settingsService');
@@ -1099,11 +1100,10 @@ async function getTmdbAndMdbListCatalog(type: string, id: string, genre: string,
     logger.info(`Fetching TMDB discover catalog: ${id}, Type: ${type}, Page: ${page}`);
 
     const catalogConfig = config.catalogs?.find(c => c.id === id && c.type === type);
-    const tmdbApiKey = config.apiKeys?.tmdb || process.env.TMDB_API_KEY || process.env.TMDB_API || process.env.BUILT_IN_TMDB_API_KEY || '';
     const isMovieCatalog = type === 'movie';
     const isSeriesCatalog = type === 'series';
 
-    if (!tmdbApiKey) {
+    if (!moviedb.hasTmdbKey(config)) {
       logger.warn('[TMDB Discover] Missing API key');
       return [];
     }
@@ -1139,7 +1139,7 @@ async function getTmdbAndMdbListCatalog(type: string, id: string, genre: string,
       resolvedParams,
       language,
       discoverPage,
-      config.includeAdult || false,
+      !excludesAdult(config),
       type as 'movie' | 'series'
     );
 
@@ -1191,6 +1191,10 @@ async function getTmdbAndMdbListCatalog(type: string, id: string, genre: string,
       const metaType = mediaType === 'movie' ? 'movie' : 'series';
       const metas = await mapWithLimit(results, async (item: any) => {
         const stremioId = `tmdb:${item.id}`;
+        // Keep the upstream slot so an all-filtered page can advance. No details needed.
+        if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config) && isAdultTmdbItem(item)) {
+          return { id: stremioId, type: metaType, adult: true };
+        }
 
         try {
           const result = await cacheWrapMetaSmart(userUUID, stremioId, async () => {

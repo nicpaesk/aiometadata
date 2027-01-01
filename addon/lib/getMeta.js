@@ -1632,6 +1632,7 @@ async function buildTmdbMovieResponse(stremioId, movieData, language, config, us
     id: imdbId || stremioId,
     type: 'movie',
     _metaProvider: 'tmdb',
+    ...(movieData.adult === true && { adult: true }),
     keywords: moviedb.keywordNamesOf(movieData),
     description: Utils.addMetaProviderAttribution(overview, 'TMDB', config),
     name: finalTitle,

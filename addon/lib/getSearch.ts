@@ -21,6 +21,7 @@ const { withWebSearch }: any = require('../utils/ai-model-resolver');
 import consola from 'consola';
 import { tmdbImageUrl, tmdbLogoSize, tmdbBackdropSize, tmdbPosterSize } from '../utils/tmdbImageSize';
 import { hasAgeRatingCap } from '../utils/ageRating';
+import { excludesAdult, isAdultTmdbItem } from '../utils/adultContent';
 import { buildCertificationMap } from '../utils/contentRating';
 const { cacheWrapMetaSmart, cacheWrapGlobal }: any = require('./getCache');
 const { getSetting }: any = require('./settingsService');
@@ -915,17 +916,6 @@ async function performSimklAnimeSearch(type: string, query: string, language: st
 
 const ADULT_GENRES = new Set(['hentai', 'erotica', 'erotic', 'adult', 'pornographic', 'porn']);
 
-/** TMDB keyword names that mark a title adult when its `adult` flag does not. */
-const ADULT_KEYWORDS = new Set([
-  'porn', 'porno', 'soft porn', 'softcore', 'pinku-eiga',
-  'erotica', 'erotic film', 'erotic movie', 'adult video', 'hentai',
-]);
-
-/** A config that predates the field still filters, since the default is off. */
-function excludesAdult(config: any): boolean {
-  return config?.includeAdult !== true;
-}
-
 const SOFT_GENRES = new Set([18, 35, 10749, 10766]);
 
 // Adult titles TMDB leaves unflagged are unclassified or thinly voted soft-genre entries.
@@ -962,12 +952,6 @@ async function hydrateLight(media: any, mediaType: string, language: string, con
   parsed.certification = null;
   parsed.app_extras = { certification: null };
   return { parsed, details: keywords ? { ...media, keywords } : media };
-}
-
-function isAdultTmdbItem(details: any): boolean {
-  if (details?.adult === true) return true;
-  const keywords = details?.keywords?.results || details?.keywords?.keywords || [];
-  return keywords.some((keyword: any) => ADULT_KEYWORDS.has(String(keyword?.name || '').toLowerCase()));
 }
 
 /** `_m` is the largest true 2:3 poster Simkl stores; `_w` is a landscape crop. */

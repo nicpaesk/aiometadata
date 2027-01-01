@@ -3,6 +3,7 @@
 import consola from 'consola';
 import { createHash } from 'crypto';
 import { allowsUnrated, hasAgeRatingCap, passesAgeRating } from './ageRating';
+import { excludesAdult, isAdultTmdbItem } from './adultContent';
 import { trackerConfig } from '../lib/accounts';
 import { getDiscoverParams } from '../lib/discoverCatalogSignature';
 import { keywordMatcher, type KeywordMatcher } from './keywordPatterns';
@@ -81,6 +82,7 @@ function watchedConfig(config: any): any {
 }
 
 function catalogFiltersActive({ config, catalogConfig, cleanId }: Omit<CatalogFilterOptions, 'type'>): boolean {
+  if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config)) return true;
   if (hasAgeRatingCap(config)) return true;
 
   if (hidesUnreleased('hideUnreleasedDigital', { config, catalogConfig, cleanId })) return true;
@@ -140,6 +142,10 @@ async function applyCatalogFilters(metas: any[], { type, config, catalogConfig, 
 
   const isSearch = ['search', 'people_search', 'gemini.search'].includes(cleanId);
 
+  // Apply on every raw page, including cache hits, before computing the viewer's next offset.
+  if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config)) {
+    metas = metas.filter(meta => !isAdultTmdbItem(meta));
+  }
   metas = applyAgeRatingFilter(metas, type, config);
   const hideWatchedExcluded = isHideWatchedExcluded(cleanId);
   // A Jellyfin user with accounts of their own hides what they watched, not what you did.
