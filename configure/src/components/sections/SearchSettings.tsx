@@ -169,7 +169,7 @@ function SortableEngineRow(props: EngineRowProps) {
 }
 
 export function SearchSettings() {
-  const { config, setConfig, hasBuiltInTvdb, hasBuiltInGemini, aiCustomEndpoint, traktSearchEnabled, simklSearchEnabled, lumiereEnabled, jikanEnabled } = useConfig();
+  const { config, setConfig, hasBuiltInTvdb, hasBuiltInTmdb, hasBuiltInGemini, aiCustomEndpoint, traktSearchEnabled, simklSearchEnabled, lumiereEnabled, jikanEnabled } = useConfig();
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editType, setEditType] = useState('');
@@ -187,6 +187,7 @@ export function SearchSettings() {
   );
 
   const hasTvdbKey = !!config.apiKeys?.tvdb?.trim() || hasBuiltInTvdb;
+  const hasTmdbKey = !!config.apiKeys?.tmdb?.trim() || hasBuiltInTmdb;
   const hasRPDBKey = !!config.apiKeys?.rpdb || !!config.apiKeys?.topPoster || !!config.customPosterUrlPattern;
   const isTraktSearchEnabled = traktSearchEnabled;
   const isSimklSearchEnabled = simklSearchEnabled;
@@ -579,17 +580,21 @@ export function SearchSettings() {
               <SettingRow
                 htmlFor="movie-themes"
                 label="Enable Movie Themes"
-                description={config.catalogModeOnly ? 'Turn off Catalog Only mode so clients can open collections.' : 'Works with any enabled Movies Search provider.'}
+                description={config.catalogModeOnly
+                  ? 'Turn off Catalog Only mode so clients can open collections.'
+                  : !hasTmdbKey
+                    ? 'Add a TMDB key in Integrations to open themes.'
+                    : 'Works with any enabled Movies Search provider.'}
                 control={
                   <Switch
                     id="movie-themes"
-                    disabled={config.catalogModeOnly}
+                    disabled={config.catalogModeOnly || (!hasTmdbKey && !config.search.movieThemes)}
                     checked={config.search.movieThemes === true}
                     onCheckedChange={movieThemes => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemes } }))}
                   />
                 }
               />
-              {config.search.movieThemes && !config.catalogModeOnly && (
+              {config.search.movieThemes && !config.catalogModeOnly && hasTmdbKey && (
                 <>
                   <SettingRow
                     htmlFor="movie-themes-related-keywords"

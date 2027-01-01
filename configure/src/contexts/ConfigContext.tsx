@@ -9,6 +9,7 @@ import { allCatalogDefinitions, allSearchProviders } from "@/data/catalogs";
 import { canonicalTimezone } from '@/data/timezones';
 import { LoadingScreen } from "@/components/LoadingScreen"; 
 import { declaresStremioEvents, hasAnyWatchTrackingEnabled } from '@/lib/watchTracking';
+import { searchManifestSettings } from '@/lib/searchManifest';
 import { reconcileTagRegistry } from '@/lib/catalogShare';
 import { keepCollectionsInPlace } from '@shared/homeOrder';
 import type { CollectionDraft } from '@shared/types';
@@ -264,7 +265,7 @@ const defaultCatalogs = allCatalogDefinitions.map(c => ({
 }));
 
 
-function getManifestFingerprint(config: AppConfig): string {
+function getManifestFingerprint(config: AppConfig, hasBuiltInTmdb: boolean): string {
   const catalogFingerprint = (config.catalogs || []).map(c => ({
     id: c.id,
     type: c.type,
@@ -295,15 +296,7 @@ function getManifestFingerprint(config: AppConfig): string {
     stremioEvents,
     showPrefix: config.showPrefix,
     language: config.language,
-    search: {
-      enabled: config.search?.enabled,
-      engineEnabled: config.search?.engineEnabled,
-      searchNames: config.search?.searchNames,
-      searchDisplayTypes: config.search?.searchDisplayTypes,
-      searchOrder: config.search?.searchOrder,
-      ai_enabled: config.search?.ai_enabled,
-      movieThemes: config.search?.movieThemes === true,
-    },
+    search: searchManifestSettings(config, hasBuiltInTmdb),
   });
 }
 
@@ -541,7 +534,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   // Snapshot the manifest fingerprint when config is first loaded or when auth changes (user logs in)
   useEffect(() => {
     if (!isLoading) {
-      manifestFingerprint.current = getManifestFingerprint(config);
+      manifestFingerprint.current = getManifestFingerprint(config, hasBuiltInTmdb);
     }
   }, [isLoading, auth.authenticated, auth.userUUID]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -575,13 +568,13 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
 
   // Whether the manifest differs from the last installed baseline, without mutating it.
   const manifestChangedSinceInstall = (): boolean => {
-    const current = getManifestFingerprint(config);
+    const current = getManifestFingerprint(config, hasBuiltInTmdb);
     return manifestFingerprint.current !== null && current !== manifestFingerprint.current;
   };
 
   // Reset the baseline to the current manifest (call when the user (re)installs).
   const markManifestInstalled = (): void => {
-    manifestFingerprint.current = getManifestFingerprint(config);
+    manifestFingerprint.current = getManifestFingerprint(config, hasBuiltInTmdb);
   };
 
   return (

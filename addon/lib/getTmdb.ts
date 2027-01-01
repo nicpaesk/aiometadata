@@ -29,6 +29,8 @@ import {
 import { LRUCache } from 'lru-cache';
 import { envInt } from '../utils/envNumber';
 import { UserConfig } from '../types/index';
+import { effectiveApiKey, hasTmdbKey } from './tmdbAccess';
+export { hasTmdbKey };
 
 const TMDB_API_URL = 'https://api.themoviedb.org/3';
 const ACCOUNT_DETAILS_CACHE_MAX = 2000;
@@ -432,18 +434,11 @@ async function getAccountDetails(sessionId: string, apiKey: string) {
     accountDetailsInflight.set(cacheKey, request);
     return request;
 }
-function effectiveApiKey(config: UserConfig | null | undefined): string | undefined {
-    return config?.apiKeys?.tmdb || process.env.TMDB_API_KEY || process.env.TMDB_API || process.env.BUILT_IN_TMDB_API_KEY || undefined;
-}
 
 function getApiKey(config: UserConfig = {} as UserConfig): string {
     const key = effectiveApiKey(config);
     if (!key) throw Object.assign(new Error("TMDB API key not found in config or environment."), { code: 'TMDB_KEY_MISSING' });
     return key;
-}
-
-export function hasTmdbKey(config: UserConfig = {} as UserConfig): boolean {
-  return !!effectiveApiKey(config);
 }
 
 export function tmdbKeyId(config: UserConfig = {} as UserConfig): string {

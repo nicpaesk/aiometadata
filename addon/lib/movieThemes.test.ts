@@ -8,7 +8,7 @@ import { movieThemeCatalog, movieThemeForQuery, movieThemeMeta, movieThemesEnabl
 const { applyCatalogFilters, catalogFiltersActive } = require('../utils/catalogFilters');
 
 const search = { movieThemes: true, providers: { movie: 'tmdb.search' } };
-const config = { search };
+const config = { search, apiKeys: { tmdb: 'fixture' } };
 const expanded = { search: { ...search, movieThemesRelatedKeywords: true } };
 
 function loadKeywords() {
@@ -39,6 +39,13 @@ function loadKeywords() {
       { id: 325725, name: 'école' },
       { id: 381354, name: 'whodunit?' },
       { id: 12570, name: 'whodunit' },
+      { id: 155720, name: 'roller skating' }, { id: 6234, name: 'roller-skating' },
+      { id: 346999, name: '猫' }, { id: 327213, name: 'noël' },
+      { id: 335944, name: 'film about film' }, { id: 333257, name: 'environmentally-themed' },
+      { id: 2446, name: 'kraków, poland' },
+      { id: 280112, name: 'marie' }, { id: 330497, name: 'mary' }, { id: 371802, name: 'marines' },
+      { id: 900003, name: 'råven' }, { id: 900004, name: 'ráven' },
+      { id: 900005, name: '☆' },
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
@@ -78,9 +85,9 @@ test('only available with an enabled, visible movie search and a meta resource',
   assert.equal(movieThemesEnabled({}, {}), false);
   assert.equal(movieThemesEnabled(config, {}), true);
   assert.equal(movieThemesEnabled({ ...config, catalogModeOnly: true }, {}), false);
-  assert.equal(movieThemesEnabled({ search: { ...search, enabled: false } }, {}), false);
-  assert.equal(movieThemesEnabled({ search: { ...search, engineEnabled: { 'tmdb.search': false } } }, {}), false);
-  const tagged = { search: { ...search, tags: { movie: ['family'] } } };
+  assert.equal(movieThemesEnabled({ ...config, search: { ...search, enabled: false } }, {}), false);
+  assert.equal(movieThemesEnabled({ ...config, search: { ...search, engineEnabled: { 'tmdb.search': false } } }, {}), false);
+  const tagged = { ...config, search: { ...search, tags: { movie: ['family'] } } };
   assert.equal(movieThemesEnabled(tagged, { hide: ['Family'] }), false);
   assert.equal(movieThemesEnabled(tagged, { show: ['family'] }), true);
   assert.equal(movieThemesEnabled(tagged, { show: ['other'] }), false);
@@ -94,7 +101,7 @@ test('preview and meta use the same stable ID, backed by a single hidden catalog
   assert.equal(source.showInHome, false);
   assert.deepEqual(source.extra, [{ name: 'genre', isRequired: true }, { name: 'skip' }]);
   assert.deepEqual(await movieThemeMeta(card.id, config), {
-    ...card, collection: { sources: [{ type: 'movie', catalogId: source.id, genre: '207317' }] },
+    ...card, collection: { sources: [{ type: 'movie', catalogId: source.id, genre: '207317', containsCollections: false }] },
   });
 });
 
@@ -186,7 +193,7 @@ test('only the opened theme expands, using the ordered OR of its exact tags', as
     assert.equal(card.id, 'aiom.theme:' + primary);
     const meta = await movieThemeMeta(card.id, expanded);
     assert.deepEqual(meta, await movieThemeMeta(card.id, config));
-    assert.deepEqual(meta.collection.sources, [{ type: 'movie', catalogId: 'aiom.themes', genre: primary }]);
+    assert.deepEqual(meta.collection.sources, [{ type: 'movie', catalogId: 'aiom.themes', genre: primary, containsCollections: false }]);
     assert.equal((await movieThemeCatalog(primary, expanded)).metadata.discover.params.with_keywords, expected);
     assert.equal((await movieThemeCatalog(primary, config)).metadata.discover.params.with_keywords, primary);
   }
@@ -263,7 +270,7 @@ test('blocked keywords and title exclusions apply even to a previously returned 
 });
 
 test('including watched movies overrides only Hide Watched on the transient catalog', async () => {
-  const tracked = { search, apiKeys: { traktTokenId: 'test' }, hideWatchedTrakt: true, catalogs: [] };
+  const tracked = { search, includeAdult: true, apiKeys: { traktTokenId: 'test' }, hideWatchedTrakt: true, catalogs: [] };
   const options = { cleanId: movieThemeSource().id, type: 'movie', config: tracked };
   assert.equal(catalogFiltersActive({ ...options, catalogConfig: await movieThemeCatalog('4379', tracked) }), true);
   const include = { ...tracked, search: { ...search, movieThemesIncludeWatched: true } };
@@ -277,4 +284,60 @@ test('including watched movies overrides only Hide Watched on the transient cata
   const safe = { type: 'movie', certification: 'G' };
   const movies = [safe, { ...safe, certification: 'R' }, { type: 'movie' }, { ...safe, keywords: ['violence'] }];
   assert.deepEqual(await applyCatalogFilters(movies, { ...options, config: restricted, catalogConfig: theme }), [safe]);
+});
+
+test('retain exact spelling within a collision and prefer an indexed name over nested grammar', async () => {
+  for (const [query, id] of Object.entries({
+    'roller skating movies': 155720, 'films about roller-skating': 6234,
+    'whodunit? movies': 381354, 'whodunit movies': 12570,
+    'film about film movies': 335944, 'environmentally-themed movies': 333257,
+    'krakow poland films': 2446, 'noël movies': 327213, '猫 movies': 346999,
+  })) {
+    assert.equal((await movieThemeForQuery(query, config))?.id, 'aiom.theme:' + id, query);
+  }
+  for (const query of ['猫', 'b films', 'raven films', '☆ movies', '1917 movies', 'films about tt0068646']) {
+    assert.equal(await movieThemeForQuery(query, config), null, query);
+  }
+  assert.equal((await movieThemeCatalog('900005', config)).metadata.discover.params.with_keywords, '900005');
+});
+
+test('apply canonical preferences to corrected spellings, stopping on ambiguous singulars', async () => {
+  const blocked = { ...expanded, exclusionTmdbKeywords: ['romcom'] };
+  for (const query of ['romantic comdey movies', 'romantic comedy movies', 'romantic comedz films']) {
+    const card = await movieThemeForQuery(query, expanded);
+    assert.equal(card?.id, 'aiom.theme:910015', query);
+    assert.equal(await movieThemeForQuery(query, blocked), null);
+  }
+  assert.equal(await movieThemeForQuery('movies about maries', config), null);
+  assert.equal(await movieThemeForQuery('christmqs', config), null);
+  assert.equal((await movieThemeForQuery('christmqs movies', config))?.id, 'aiom.theme:207317');
+});
+
+test('translated requests select one shared keyword, respecting profile language and exclusions', async () => {
+  const phrases = [
+    ['fr-FR', 'films de Noël', 'Noël'], ['es-MX', 'peliculas de navidad', 'Navidad'],
+    ['pt-BR', 'filmes de natal', 'Natal'], ['de-DE', 'Weihnachtsfilme', 'Weihnachten'],
+    ['it-IT', 'film di Natale', 'Natale'], ['nl-NL', 'kerstfilms', 'Kerst'],
+    ['pl-PL', 'filmy o świętach Bożego Narodzenia', 'Boże Narodzenie'],
+    ['ru-RU', 'фильмы о Рождестве', 'Рождество'], ['ar', 'أفلام عن عيد الميلاد', 'عيد الميلاد'],
+    ['zh-CN', '关于圣诞节的电影', '圣诞节'], ['ja', 'クリスマス映画', 'クリスマス'],
+    ['ko', '크리스마스 영화', '크리스마스'],
+  ];
+  for (const [language, query, name] of phrases) {
+    const local = { ...config, language };
+    const card = await movieThemeForQuery(query, local);
+    assert.equal(card?.id, 'aiom.theme:207317', query);
+    assert.equal(card.name, name);
+    assert.equal((await movieThemeMeta(card.id, local)).name, name);
+    assert.equal(await movieThemeForQuery(query, { ...local, exclusionTmdbKeywords: ['christmas'] }), null);
+  }
+  for (const pattern of ['^Christmas Movies$', '^Noël$']) {
+    const restricted = { ...config, language: 'fr-FR', regexExclusionFilter: pattern };
+    assert.equal(await movieThemeForQuery('films de noel', restricted), null);
+    assert.equal(await movieThemeMeta('aiom.theme:207317', restricted), null);
+    assert.equal(await movieThemeCatalog('207317', restricted), null);
+  }
+  assert.equal((await movieThemeForQuery('猫の映画', config))?.id, 'aiom.theme:346999');
+  assert.equal((await movieThemeForQuery('films sur roller-skating', config))?.id, 'aiom.theme:6234');
+  assert.equal(await movieThemeForQuery('films sur un sujet complètement inconnu', config), null);
 });

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { tmdbCertificationFilter } from '../utils/ageRating';
+import { excludesAdult, isAdultTmdbKeyword } from '../utils/adultContent';
 import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { translatedThemeTitle } from './movieThemeLanguages';
 import { resolveMovieTheme } from './movieThemeQuery';
+import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
 const { contentFilterPrint } = require('../utils/catalogFilters');
 
@@ -16,7 +19,7 @@ export function movieThemesEnabled(config: UserConfig, scope: TagScope): boolean
   const search = config.search;
   return search?.movieThemes === true && !config.catalogModeOnly && search.enabled !== false
     && search.engineEnabled?.[search.providers?.movie] !== false
-    && searchCarriesTag(scope, search.tags, 'movie');
+    && searchCarriesTag(scope, search.tags, 'movie') && hasTmdbKey(config);
 }
 
 // Required, without options, so only a collection source can supply a keyword.
@@ -30,9 +33,12 @@ export function movieThemeSource() {
 function allowed(keyword: ResolvedTmdbKeyword | null, config: UserConfig) {
   const excluded = Array.isArray(config.exclusionTmdbKeywords) ? config.exclusionTmdbKeywords : [];
   if (!keyword || keywordMatcher(excluded).matches(keyword.label)) return null;
+  if (excludesAdult(config) && isAdultTmdbKeyword(keyword.label)) return null;
   if (config.exclusionKeywords || config.regexExclusionFilter) {
-    const preview = { ...themeCard(keyword, false), originalTitle: keyword.label };
-    if (!filterMetasByRegex([preview], config.exclusionKeywords, config.regexExclusionFilter, '').length) return null;
+    // Apply exclusions to both the default and the viewer-facing name.
+    const previews = [themeCard(keyword, false), themeCard(keyword, false, config.language)]
+      .map(card => ({ ...card, originalTitle: keyword.label }));
+    if (filterMetasByRegex(previews, config.exclusionKeywords, config.regexExclusionFilter, '').length !== previews.length) return null;
   }
   return keyword;
 }
@@ -44,7 +50,7 @@ const titles = new Map([
   ['romcom', 'Romantic Comedy'],
 ]);
 
-function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
+function themeCard(keyword: ResolvedTmdbKeyword, full: boolean, language?: string) {
   const title = titles.get(keyword.label) ?? keyword.label.replace(/[\p{L}\p{M}'’]+/gu, (word, index) => {
     if (index && ['a', 'an', 'of', 'on', 'the', 'and', 'or', 'in'].includes(word)) return word;
     if (/^(?:ii|iii|iv|ufo|usa|tv|dna)$/.test(word)) return word.toUpperCase();
@@ -53,8 +59,8 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
   return {
     id: THEME_PREFIX + keyword.id,
     type: 'movie',
-    name: title.includes(' ') ? title : `${title} Movies`,
-    collection: full ? { sources: [{ type: 'movie', catalogId: THEME_CATALOG, genre: String(keyword.id) }] } : {},
+    name: translatedThemeTitle(keyword.label, language) ?? (title.includes(' ') ? title : `${title} Movies`),
+    collection: full ? { sources: [{ type: 'movie', catalogId: THEME_CATALOG, genre: String(keyword.id), containsCollections: false }] } : {},
   };
 }
 
@@ -62,7 +68,7 @@ export async function movieThemeForQuery(query: string, config: UserConfig) {
   // Filter the selected keyword exactly once. A blocked match must not fall
   // through to a differently spelled tag and reveal the same theme.
   const keyword = allowed(await resolveMovieTheme(query), config);
-  return keyword ? themeCard(keyword, false) : null;
+  return keyword ? themeCard(keyword, false, config.language) : null;
 }
 
 async function keywordForId(value: string, config: UserConfig) {
@@ -73,7 +79,7 @@ async function keywordForId(value: string, config: UserConfig) {
 export async function movieThemeMeta(id: string, config: UserConfig) {
   if (!id.startsWith(THEME_PREFIX)) return null;
   const keyword = await keywordForId(id.slice(THEME_PREFIX.length), config);
-  return keyword ? themeCard(keyword, true) : null;
+  return keyword ? themeCard(keyword, true, config.language) : null;
 }
 
 // One-way additions to an opened theme. A search alias can point at the
@@ -117,13 +123,15 @@ export async function movieThemeCatalog(genre: string, config: UserConfig) {
   };
   // These filters also move the cursor, but aren't part of contentFilterPrint.
   const flags = [
-    config.includeAdult, config.hideUnreleasedDigital, includeWatched,
+    !excludesAdult(config), config.hideUnreleasedDigital, includeWatched,
     ...Object.keys(watchedOverride).map(flag => !includeWatched && config[flag]),
   ].map(value => value ? '1' : '0').join('');
-  const pageKey = [withKeywords, contentFilterPrint(config), flags].join('~');
+  // Older pages and cursors predate the adult checks on individual titles.
+  const pageKey = ['v2', withKeywords, contentFilterPrint(config), flags].join('~');
   return {
     id: 'tmdb.discover.aiom-theme', type: 'movie', pageKey,
     metadata: {
+      filterAdultKeywords: true,
       discover: { params: { with_keywords: withKeywords, ...tmdbCertificationFilter(config.ageRating, 'movie') } },
       ...(includeWatched && watchedOverride),
     },

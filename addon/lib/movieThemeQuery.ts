@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
-import { normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { localizedTopic } from './movieThemeLanguages';
+import { keywordSpelling, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 
 type Lookup = (key: string) => ResolvedTmdbKeyword | null;
 
@@ -30,12 +31,12 @@ prefer('based on novel or book', 'based on a novel', 'based on novels', 'based o
 prefer('based on comic', 'based on a comic', 'based on a comic book', 'based on comic books');
 prefer('based on video game', 'based on a video game', 'based on video games');
 
-function uniqueMatch(keys: Iterable<string>, lookup: Lookup): ResolvedTmdbKeyword | null {
+function uniqueMatch(keys: Iterable<string>, lookup: Lookup): ResolvedTmdbKeyword | null | undefined {
   let match: ResolvedTmdbKeyword | null = null;
   for (const key of keys) {
     const found = lookup(key);
     if (!found) continue;
-    if (match && found.id !== match.id) return null;
+    if (match && found.id !== match.id) return undefined; // ambiguous, stop here
     match = found;
   }
   return match;
@@ -56,51 +57,80 @@ function singulars(key: string): string[] {
 function* corrections(key: string) {
   if (key.length > 32 || !/^[a-z ]+$/.test(key)) return;
   for (const { 0: word, index } of key.matchAll(/[a-z]{6,}/g)) {
-    for (let i = index + 1; i < index + word.length; i++) {
+    const end = index + word.length;
+    for (let i = index; i <= end; i++) {
       const left = key.slice(0, i);
       const right = key.slice(i);
-      if (key[i] === key[i - 1]) yield left + right.slice(1);
-      else yield left.slice(0, -1) + key[i] + key[i - 1] + right.slice(1);
-      for (const letter of 'abcdefghijklmnopqrstuvwxyz') yield left + letter + right;
+      if (i > index && i < end) {
+        if (key[i] === key[i - 1]) yield left + right.slice(1);
+        else yield left.slice(0, -1) + key[i] + key[i - 1] + right.slice(1);
+      }
+      for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+        yield left + letter + right;
+        if (i < end && letter !== key[i]) yield left + letter + right.slice(1);
+      }
     }
   }
 }
 
 const generic = /^(?:(?:movies?|films?)(?: about| with| on| featuring| involving| based on)?|the|of|and|a|an|with|about|featuring|(?:imdb )?tt\d+|tmdb \d+|\d+)$/;
 const prefix = /^(?:movies?|films?) (?:about |featuring |with |on |involving |(?=based on ))/;
-const suffix = /(?: themed)? (?:movies?|films?)$/;
+const suffix = / (?:movies?|films?)[.!?]*$/u;
+const singleTopic = /^[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
+
+function searchable(key: string, explicit: boolean) {
+  return !generic.test(key) && (Array.from(key).length >= 2 || (explicit && singleTopic.test(key)));
+}
 
 export async function resolveMovieTheme(query: string): Promise<ResolvedTmdbKeyword | null> {
-  const full = normalizeTmdbKeywordName(query);
-  if (!full || generic.test(full)) return null;
-  const phrase = full.replace(prefix, '');
-  const topic = phrase.replace(suffix, '');
-  if (!topic || generic.test(topic)) return null;
+  if (!query || query.length > 512) return null;
+  const spelling = keywordSpelling(query);
+  const full = normalizeTmdbKeywordName(spelling);
+  if (!searchable(full, false)) return null;
 
   // One cold-index budget for the entire query. No external keyword search.
   const lookup = await tmdbKeywordLookup(750).catch(() => null);
   if (!lookup) return null;
-  const preferred = (key: string) => {
+  const preferred = (key: string, original?: string) => {
     const canonical = aliases.get(key);
-    return (canonical && lookup(canonical)) || lookup(key);
+    return (canonical && lookup(canonical)) || lookup(key, original);
   };
 
   // "Home movies" and "silent film" are keywords in their own right.
-  for (const key of new Set([full, phrase, topic])) {
-    if (key.length < 2) continue;
-    const exact = preferred(key);
-    if (exact) return exact;
+  const whole = preferred(full, spelling);
+  if (whole) return whole;
+
+  // Try the literal inside each frame before interpreting any more grammar.
+  // This preserves punctuation and names such as "film about film".
+  const localized = localizedTopic(spelling);
+  if (localized?.canonical) {
+    const translated = lookup(localized.canonical);
+    if (translated) return translated;
+  }
+  const phrase = localized?.literal ?? spelling.replace(prefix, '');
+  const inner = phrase.replace(suffix, '');
+  const explicit = inner !== spelling;
+  for (const original of new Set([spelling.replace(suffix, ''), phrase, inner])) {
+    if (original === spelling) continue;
+    const key = normalizeTmdbKeywordName(original);
+    if (!searchable(key, true)) continue;
+    const literal = preferred(key, original);
+    if (literal) return literal;
   }
 
-  // Only ignore a leading article in a request such as "films about the
-  // second world war", never in a bare movie title.
-  const subject = phrase !== full ? topic.replace(/^(?:the|an?) /, '') : topic;
-  if (subject.length < 2 || generic.test(subject)) return null;
+  const topic = normalizeTmdbKeywordName(inner);
+  const withoutTheme = explicit ? topic.replace(/ themed$/, '') : topic;
+  const subject = phrase !== spelling ? withoutTheme.replace(/^(?:the|an?) /, '') : withoutTheme;
+  if (!searchable(subject, explicit)) return null;
   if (subject !== topic) {
-    const withoutArticle = preferred(subject);
-    if (withoutArticle) return withoutArticle;
+    const exact = preferred(subject);
+    if (exact) return exact;
+  }
+  if (explicit) {
+    const accented = accentedKeyword(subject);
+    if (accented !== undefined) return accented;
   }
   const singular = uniqueMatch(singulars(subject), preferred);
-  if (singular || full === topic) return singular;
-  return uniqueMatch(corrections(subject), lookup);
+  if (singular !== null || !explicit) return singular ?? null;
+  return uniqueMatch(corrections(subject), preferred) ?? null;
 }
