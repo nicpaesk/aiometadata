@@ -5,9 +5,9 @@ import { excludesAdult, isAdultTmdbKeyword } from '../utils/adultContent';
 import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
-import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { keywordSpelling, normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 import { themeLocale, translatedThemeTitle } from './movieThemeLanguages';
-import { resolveMovieTheme, type TitleHit } from './movieThemeQuery';
+import { exactThemeSubject, resolveMovieThemes, type TitleHit } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
 const { contentFilterPrint } = require('../utils/catalogFilters');
@@ -66,20 +66,59 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean, language?: strin
   };
 }
 
+async function visibleTopics(query: string, config: UserConfig, movies?: readonly TitleHit[]) {
+  // Resolve first, then filter each ID independently. Never fall through
+  // from a blocked exact spelling to a guess.
+  const topics = await resolveMovieThemes(query, movies);
+  return topics.filter(topic => allowed(topic, config));
+}
+
 export async function movieThemeForQuery(query: string, config: UserConfig, movies?: readonly TitleHit[]) {
-  // Filter the selected keyword exactly once. A blocked match must not fall
-  // through to a differently spelled tag and reveal the same theme.
-  const keyword = allowed(await resolveMovieTheme(query, movies), config);
-  return keyword ? themeCard(keyword, false, config.language) : null;
+  const topics = await visibleTopics(query, config, movies);
+  return topics.length === 1 ? themeCard(topics[0], false, config.language) : null;
 }
 
 // This path sees the final visible titles without mutating the shared cache.
-export async function movieThemeForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
+export async function movieThemesForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
   try {
-    return await movieThemeForQuery(query, config, movies);
+    const topics = await visibleTopics(query, config, movies);
+    return topics.map(topic => themeCard(topic, false, config.language));
   } catch {
     // An optional preview must never turn a successful movie search into an error.
-    return null;
+    return [];
+  }
+}
+
+// Callers requiring one unique keyword must never choose between two IDs.
+export async function movieThemeForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
+  const cards = await movieThemesForSearch(query, config, movies);
+  return cards.length === 1 ? cards[0] : null;
+}
+
+// A provider may know "Gremlins" but return nothing for "Gremlins movies".
+// Offer exact titles from one cached subject lookup on an otherwise empty
+// first page. Keep the original search ranking and continuation independent.
+export async function themeTitleSuggestions(
+  query: string, config: UserConfig, provider: string,
+  page: { metas?: TitleHit[]; error?: string; partial?: boolean; hybridRanking?: { first?: unknown[] } },
+  search: (subject: string) => Promise<{ metas?: TitleHit[]; error?: string }>,
+): Promise<TitleHit[]> {
+  if (typeof query !== 'string' || !['tmdb.search', 'hybrid.search', 'imdb.suggestions.search'].includes(provider)
+    || !Array.isArray(page?.metas) || page.metas.length || page.error || page.partial
+    || page.hybridRanking?.first?.length || !/\s(?:movies|films)[.?!]*$/i.test(query.trim())) return [];
+  try {
+    const topics = await visibleTopics(query, config, []);
+    const subject = topics.map(topic => exactThemeSubject(query, topic)).find(Boolean);
+    if (!subject) return [];
+    const result = await search(subject);
+    if (result?.error || !Array.isArray(result?.metas)) return [];
+    const exact = keywordSpelling(subject);
+    return result.metas.filter(movie => !movie?.collection &&
+      [movie?.name, movie?.title, movie?.originalTitle, movie?.original_title]
+        .some(name => typeof name === 'string' && keywordSpelling(name) === exact));
+  } catch {
+    // The optional title suggestion must not suppress a valid collection.
+    return [];
   }
 }
 

@@ -18,7 +18,7 @@ import type { HybridRanking } from './lib/hybridMovieSearch';
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
-const { THEME_PREFIX, THEME_CATALOG, movieThemesEnabled, movieThemeForSearch, movieThemeMeta, movieThemeCatalog } = require("./lib/movieThemes");
+const { THEME_PREFIX, THEME_CATALOG, movieThemesEnabled, movieThemesForSearch, themeTitleSuggestions, movieThemeMeta, movieThemeCatalog } = require("./lib/movieThemes");
 const { getManifest, resolveManifestTags, DEFAULT_LANGUAGE } = require("./lib/getManifest");
 const { resolveInstallFilters, uniformTagRating, allowsUnrated, scopeTagsToCatalog } = require("./utils/ageRating");
 const { withTagExclusions } = require("./utils/tagExclusions");
@@ -5331,9 +5331,10 @@ const catalogRoute = async function (req, res) {
         if (previous) searchPage = previous.upstreamPage;
         if (skip === 0 || previous) {
           searchCursor = { key, skip, nextPage: searchPage + 1, ranking: previous?.hybridRanking };
-        } else if (includeTheme && skip > 1 && await movieThemeForSearch(extraArgs.search, config, [])) {
+        } else if (includeTheme && skip > 1) {
           // A jump without a saved position can only approximate the offset.
-          searchPage = Math.ceil((skip - 1) / searchPageSize) + 1;
+          const cards = await movieThemesForSearch(extraArgs.search, config, []);
+          searchPage = Math.ceil(Math.max(0, skip - cards.length) / searchPageSize) + 1;
         }
       }
       if (searchPage > 1) searchExtraArgs.page = searchPage;
@@ -5383,6 +5384,18 @@ const catalogRoute = async function (req, res) {
           responseData = { metas: [] };
         } else {
           responseData = outcome.value;
+          if (themeQuery) {
+            const suggestions = await themeTitleSuggestions(themeQuery, config, searchEngine, responseData, async (subject: string) => {
+              const args = { ...searchExtraArgs, search: subject };
+              const key = `${cleanId}:${originalSearchId}:${searchType}:${stableStringify(args)}`;
+              const titles = await runClaimedSearch(claim, () => cacheWrapSearch(userUUID, key,
+                () => getSearch(cleanId, searchType, language, args, config), searchEngine, cacheOptions));
+              if (titles.skipped) res.locals.searchSuperseded = true;
+              if (titles.value?.partial) res.locals.partialSearch = true;
+              return titles.value;
+            });
+            if (suggestions.length) responseData = { ...responseData, metas: suggestions };
+          }
           if (responseData?.partial) res.locals.partialSearch = true;
           if (responseData?.hybridRanking) {
             const { hybridRanking, ...page } = responseData;
@@ -5672,8 +5685,8 @@ const catalogRoute = async function (req, res) {
 
     // Keep collection previews out of movie filters, enrichment and the shared title search cache.
     if (themeQuery && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
-      const themeCard = await movieThemeForSearch(themeQuery, config, responseData.metas);
-      if (themeCard) responseData = { ...responseData, metas: [...responseData.metas, themeCard] };
+      const cards = await movieThemesForSearch(themeQuery, config, responseData.metas);
+      if (cards.length) responseData = { ...responseData, metas: [...responseData.metas, ...cards] };
     }
 
     // The next offset includes exactly the cards sent to this reader.

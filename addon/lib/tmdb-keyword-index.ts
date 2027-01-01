@@ -40,6 +40,23 @@ const alternateSpellings: ResolvedTmdbKeyword[] = [];
 // spellings, and only accented Latin names need an accent-free fallback.
 const exactSpellings = new Map<string, ResolvedTmdbKeyword>();
 const accentedNames = new Map<string, ResolvedTmdbKeyword | null>();
+// Only collisions need a list. A literal spelling always takes precedence.
+const punctuationChoices = new Map<string, ResolvedTmdbKeyword[]>();
+const accentChoices = new Map<string, ResolvedTmdbKeyword[]>();
+
+function rememberChoices(index: Map<string, ResolvedTmdbKeyword[]>, key: string,
+  previous: ResolvedTmdbKeyword | null, current: ResolvedTmdbKeyword) {
+  const choices = index.get(key) ?? (previous ? [previous] : []);
+  const spelling = keywordSpelling(current.label);
+  const pos = choices.findIndex(item => keywordSpelling(item.label) === spelling);
+  if (pos === -1) choices.push(current);
+  else if (current.id < choices[pos].id) choices[pos] = current;
+  index.set(key, choices.sort((a, b) => a.id - b.id));
+}
+
+export function keywordChoices(key: string, accents = false): readonly ResolvedTmdbKeyword[] {
+  return (accents ? accentChoices : punctuationChoices).get(key) ?? [];
+}
 let entriesById: Map<number, ResolvedTmdbKeyword> | undefined;
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
@@ -224,6 +241,8 @@ function rebuildIndex(payload: KeywordIndexPayload): void {
   alternateSpellings.length = 0;
   exactSpellings.clear();
   accentedNames.clear();
+  punctuationChoices.clear();
+  accentChoices.clear();
   patternPreviews.clear();
   entriesById = undefined;
   loadedKeywordCount = 0;
@@ -246,11 +265,13 @@ function rebuildIndex(payload: KeywordIndexPayload): void {
       alternateSpellings.push(resolved.id < existing.id ? existing : resolved);
       rememberSpelling(existing);
       rememberSpelling(resolved);
+      rememberChoices(punctuationChoices, normalized, existing, resolved);
     }
     if (/\P{ASCII}/u.test(normalized)) {
       const folded = foldLatinAccents(normalized);
       if (folded !== normalized) {
         const prior = accentedNames.get(folded);
+        if (prior !== undefined) rememberChoices(accentChoices, folded, prior, resolved);
         accentedNames.set(folded, prior === undefined || prior?.id === resolved.id ? resolved : null);
       }
     }
