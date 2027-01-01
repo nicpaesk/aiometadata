@@ -6,6 +6,7 @@ import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { translatedThemeTitle } from './movieThemeLanguages';
 import { resolveMovieTheme } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
@@ -34,8 +35,10 @@ function allowed(keyword: ResolvedTmdbKeyword | null, config: UserConfig) {
   if (!keyword || keywordMatcher(excluded).matches(keyword.label)) return null;
   if (excludesAdult(config) && isAdultTmdbKeyword(keyword.label)) return null;
   if (config.exclusionKeywords || config.regexExclusionFilter) {
-    const preview = { ...themeCard(keyword, false), originalTitle: keyword.label };
-    if (!filterMetasByRegex([preview], config.exclusionKeywords, config.regexExclusionFilter, '').length) return null;
+    // Apply exclusions to both the default and the viewer-facing name.
+    const previews = [themeCard(keyword, false), themeCard(keyword, false, config.language)]
+      .map(card => ({ ...card, originalTitle: keyword.label }));
+    if (filterMetasByRegex(previews, config.exclusionKeywords, config.regexExclusionFilter, '').length !== previews.length) return null;
   }
   return keyword;
 }
@@ -47,7 +50,7 @@ const titles = new Map([
   ['romcom', 'Romantic Comedy'],
 ]);
 
-function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
+function themeCard(keyword: ResolvedTmdbKeyword, full: boolean, language?: string) {
   const title = titles.get(keyword.label) ?? keyword.label.replace(/[\p{L}\p{M}'’]+/gu, (word, index) => {
     if (index && ['a', 'an', 'of', 'on', 'the', 'and', 'or', 'in'].includes(word)) return word;
     if (/^(?:ii|iii|iv|ufo|usa|tv|dna)$/.test(word)) return word.toUpperCase();
@@ -56,7 +59,7 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
   return {
     id: THEME_PREFIX + keyword.id,
     type: 'movie',
-    name: title.includes(' ') ? title : `${title} Movies`,
+    name: translatedThemeTitle(keyword.label, language) ?? (title.includes(' ') ? title : `${title} Movies`),
     collection: full ? { sources: [{ type: 'movie', catalogId: THEME_CATALOG, genre: String(keyword.id), containsCollections: false }] } : {},
   };
 }
@@ -65,7 +68,7 @@ export async function movieThemeForQuery(query: string, config: UserConfig) {
   // Filter the selected keyword exactly once. A blocked match must not fall
   // through to a differently spelled tag and reveal the same theme.
   const keyword = allowed(await resolveMovieTheme(query), config);
-  return keyword ? themeCard(keyword, false) : null;
+  return keyword ? themeCard(keyword, false, config.language) : null;
 }
 
 async function keywordForId(value: string, config: UserConfig) {
@@ -76,7 +79,7 @@ async function keywordForId(value: string, config: UserConfig) {
 export async function movieThemeMeta(id: string, config: UserConfig) {
   if (!id.startsWith(THEME_PREFIX)) return null;
   const keyword = await keywordForId(id.slice(THEME_PREFIX.length), config);
-  return keyword ? themeCard(keyword, true) : null;
+  return keyword ? themeCard(keyword, true, config.language) : null;
 }
 
 // One-way additions to an opened theme. A search alias can point at the

@@ -13,7 +13,7 @@ const addon = express();
 
 const { getCatalog } = require("./lib/getCatalog");
 const { applyCatalogFilters, catalogFiltersActive, withUnreleased } = require("./utils/catalogFilters");
-const { cursorKey, cursorAudience, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+const { cursorKey, cursorAudience, readCursor, writeCursor, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
@@ -5231,6 +5231,7 @@ const catalogRoute = async function (req, res) {
   try {
     let responseData;
     let themePreview = null;
+    let searchCursor: { key: string; skip: number; nextPage: number } | undefined;
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
     let filtersAlreadyApplied = false;
@@ -5296,16 +5297,6 @@ const catalogRoute = async function (req, res) {
       config._currentSearchCatalogId = originalSearchId;
       config._searchLight = extraArgs.light === '1';
 
-      if (themes && req.params.forJellyfin !== '1') {
-        const theme = movieThemeForQuery(extraArgs.search || '', config);
-        // A client counts the extra preview in its skip, the title provider does not.
-        if (Number(extraArgs.skip) > 0) {
-          if (await theme) extraArgs.skip = String(Math.max(1, Number(extraArgs.skip) - 1));
-        } else {
-          themePreview = theme;
-        }
-      }
-
       // Compute search-specific page size based on the provider's actual results per page
       let searchPageSize = 20; // default (TMDB, Kitsu)
       if (searchEngine && searchEngine.startsWith('mal.')) {
@@ -5317,11 +5308,32 @@ const catalogRoute = async function (req, res) {
       } else if (searchEngine === 'lumiere.people.search') {
         searchPageSize = parseInt(getSetting('LUMIERE_PEOPLE_PAGE_SIZE'), 10) || 20;
       }
-      const searchPage = extraArgs.skip ? Math.ceil(parseInt(extraArgs.skip) / searchPageSize) + 1 : 1;
+      const skip = extraArgs.skip ? parseInt(extraArgs.skip, 10) : 0;
+      let searchPage = Math.ceil(skip / searchPageSize) + 1;
 
       // Normalize skip to page for stable search cache keys
       const searchExtraArgs = { ...extraArgs };
       delete searchExtraArgs.skip;
+      if (themes && req.params.forJellyfin !== '1') {
+        if (skip === 0) themePreview = movieThemeForQuery(extraArgs.search || '', config);
+        // Several short pages (filters, missing metadata, repeated suggestions)
+        // can add up to less than 20. Resume after the actual last page served.
+        const { viewerProfile } = require('./lib/jellyfin/viewer');
+        const { accountOwner } = require('./lib/accounts');
+        const audience = cursorAudience(viewerProfile() || accountOwner(config), config._ratingOverride, requestTags);
+        const { contentFilterPrint } = require('./utils/catalogFilters');
+        const scope = stableStringify([searchExtraArgs, language, config.configVersion, contentFilterPrint(config),
+          config.includeAdult, config.hideUnreleasedDigitalSearch]);
+        const key = cursorKey(userUUID, searchEngine, searchType, crypto.createHash('sha256').update(scope).digest('hex'), audience);
+        const previous = skip > 0 ? await readCursor(key, skip) : null;
+        if (previous) searchPage = previous.upstreamPage;
+        if (skip === 0 || previous) {
+          searchCursor = { key, skip, nextPage: searchPage + 1 };
+        } else if (skip > 1 && await movieThemeForQuery(extraArgs.search || '', config)) {
+          // A jump without a saved position can only approximate the offset.
+          searchPage = Math.ceil((skip - 1) / searchPageSize) + 1;
+        }
+      }
       if (searchPage > 1) searchExtraArgs.page = searchPage;
 
       // Optional keyword gate for AI search.
@@ -5648,6 +5660,13 @@ const catalogRoute = async function (req, res) {
     const themeCard = await themePreview;
     if (themeCard && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
       responseData = { ...responseData, metas: [themeCard, ...responseData.metas] };
+    }
+
+    // The next offset includes exactly the cards sent to this reader.
+    if (searchCursor && responseData?.metas?.length) {
+      await writeCursor(searchCursor.key, {
+        served: searchCursor.skip + responseData.metas.length, upstreamPage: searchCursor.nextPage, pageOffset: 0,
+      });
     }
 
     const httpCacheOpts = { cacheMaxAge: 0, staleRevalidate: 5 * 60 }; // No cache for regular catalogs, 5 min stale-while-revalidate

@@ -36,6 +36,10 @@ export interface ResolvedTmdbKeyword {
 
 const entriesByNormalizedName = new Map<string, ResolvedTmdbKeyword>();
 const alternateSpellings: ResolvedTmdbKeyword[] = [];
+// Secondary indexes are sparse. Only collisions need punctuation-preserving
+// spellings, and only accented Latin names need an accent-free fallback.
+const exactSpellings = new Map<string, ResolvedTmdbKeyword>();
+const accentedNames = new Map<string, ResolvedTmdbKeyword | null>();
 let entriesById: Map<number, ResolvedTmdbKeyword> | undefined;
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
@@ -52,6 +56,20 @@ export function normalizeTmdbKeywordName(value: string): string {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function keywordSpelling(value: string): string {
+  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+export function foldLatinAccents(value: string): string {
+  return value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC');
+}
+
+function rememberSpelling(keyword: ResolvedTmdbKeyword): void {
+  const key = keywordSpelling(keyword.label);
+  const prior = exactSpellings.get(key);
+  if (!prior || keyword.id < prior.id) exactSpellings.set(key, keyword);
 }
 
 function uniqueNormalizedValues(values: string[]): string[] {
@@ -204,18 +222,38 @@ async function loadKeywordExport(): Promise<KeywordIndexPayload> {
 function rebuildIndex(payload: KeywordIndexPayload): void {
   entriesByNormalizedName.clear();
   alternateSpellings.length = 0;
+  exactSpellings.clear();
+  accentedNames.clear();
+  patternPreviews.clear();
   entriesById = undefined;
   loadedKeywordCount = 0;
 
   for (const entry of payload.entries || []) {
     const normalized = normalizeTmdbKeywordName(entry.name);
-    if (!normalized || !Number.isSafeInteger(entry.id) || entry.id <= 0) continue;
+    if (!entry.name?.trim() || !Number.isSafeInteger(entry.id) || entry.id <= 0) continue;
 
     const resolved = { id: Number(entry.id), label: entry.name };
+    // A symbol-only name can still be opened by its verified ID, but must
+    // never turn an empty text request into a search result.
+    if (!normalized) {
+      alternateSpellings.push(resolved);
+      continue;
+    }
     const existing = entriesByNormalizedName.get(normalized);
     // Search has one deterministic winner. Older cards can still point at
     // another valid ID with the same spelling after normalization.
-    if (existing) alternateSpellings.push(resolved.id < existing.id ? existing : resolved);
+    if (existing) {
+      alternateSpellings.push(resolved.id < existing.id ? existing : resolved);
+      rememberSpelling(existing);
+      rememberSpelling(resolved);
+    }
+    if (/\P{ASCII}/u.test(normalized)) {
+      const folded = foldLatinAccents(normalized);
+      if (folded !== normalized) {
+        const prior = accentedNames.get(folded);
+        accentedNames.set(folded, prior === undefined || prior?.id === resolved.id ? resolved : null);
+      }
+    }
     if (!existing || resolved.id < existing.id) {
       entriesByNormalizedName.set(normalized, resolved);
     }
@@ -247,7 +285,17 @@ export async function tmdbKeywordLookup(timeoutMs?: number) {
     const loading = initializeTmdbKeywordIndex();
     await (timeoutMs ? withTimeout(loading, timeoutMs, 'TMDB keyword lookup') : loading);
   }
-  return (key: string) => entriesByNormalizedName.get(key) ?? null;
+  return (key: string, spelling?: string) => {
+    const winner = entriesByNormalizedName.get(key);
+    if (!winner || !spelling) return winner ?? null;
+    const exact = exactSpellings.get(keywordSpelling(spelling));
+    return exact && normalizeTmdbKeywordName(exact.label) === key ? exact : winner;
+  };
+}
+
+/** After an exact miss, null means competing accents, undefined means no entry. */
+export function accentedKeyword(key: string): ResolvedTmdbKeyword | null | undefined {
+  return accentedNames.get(key);
 }
 
 export async function resolveTmdbKeywordByName(
