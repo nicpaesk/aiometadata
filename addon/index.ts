@@ -17,7 +17,7 @@ const { cursorKey, cursorAudience, readCursor, writeCursor, resolveStartPage, fi
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
-const { THEME_PREFIX, THEME_CATALOG, movieThemesEnabled, movieThemeForQuery, movieThemeMeta, movieThemeCatalog } = require("./lib/movieThemes");
+const { THEME_PREFIX, THEME_CATALOG, movieThemesEnabled, movieThemeForSearch, movieThemeMeta, movieThemeCatalog } = require("./lib/movieThemes");
 const { getManifest, resolveManifestTags, DEFAULT_LANGUAGE } = require("./lib/getManifest");
 const { resolveInstallFilters, uniformTagRating, allowsUnrated, scopeTagsToCatalog } = require("./utils/ageRating");
 const { withTagExclusions } = require("./utils/tagExclusions");
@@ -5230,7 +5230,7 @@ const catalogRoute = async function (req, res) {
   
   try {
     let responseData;
-    let themePreview = null;
+    let themeQuery: string | undefined;
     let searchCursor: { key: string; skip: number; nextPage: number } | undefined;
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
@@ -5315,7 +5315,7 @@ const catalogRoute = async function (req, res) {
       const searchExtraArgs = { ...extraArgs };
       delete searchExtraArgs.skip;
       if (themes && req.params.forJellyfin !== '1') {
-        if (skip === 0) themePreview = movieThemeForQuery(extraArgs.search || '', config);
+        if (skip === 0) themeQuery = extraArgs.search;
         // Several short pages (filters, missing metadata, repeated suggestions)
         // can add up to less than 20. Resume after the actual last page served.
         const { viewerProfile } = require('./lib/jellyfin/viewer');
@@ -5329,7 +5329,7 @@ const catalogRoute = async function (req, res) {
         if (previous) searchPage = previous.upstreamPage;
         if (skip === 0 || previous) {
           searchCursor = { key, skip, nextPage: searchPage + 1 };
-        } else if (skip > 1 && await movieThemeForQuery(extraArgs.search || '', config)) {
+        } else if (skip > 1 && await movieThemeForSearch(extraArgs.search, config, [])) {
           // A jump without a saved position can only approximate the offset.
           searchPage = Math.ceil((skip - 1) / searchPageSize) + 1;
         }
@@ -5657,9 +5657,9 @@ const catalogRoute = async function (req, res) {
     }
 
     // Keep collection previews out of movie filters, enrichment and the shared title search cache.
-    const themeCard = await themePreview;
-    if (themeCard && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
-      responseData = { ...responseData, metas: [themeCard, ...responseData.metas] };
+    if (themeQuery && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
+      const themeCard = await movieThemeForSearch(themeQuery, config, responseData.metas);
+      if (themeCard) responseData = { ...responseData, metas: [...responseData.metas, themeCard] };
     }
 
     // The next offset includes exactly the cards sent to this reader.

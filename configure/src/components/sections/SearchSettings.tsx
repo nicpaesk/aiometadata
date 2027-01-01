@@ -573,7 +573,7 @@ export function SearchSettings() {
             <CardHeader>
               <CardTitle>Movie Themes</CardTitle>
               <CardDescription>
-                Try “Christmas movies”, “films about time travel” or “WW2 films” to browse a theme alongside movie results in compatible clients. Requires TMDB access.
+                Movies stay first. A matching keyword can also appear as a collection below them. Try “Christmas movies” or “films about time travel”. Requires TMDB access and a compatible client.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -584,7 +584,7 @@ export function SearchSettings() {
                   ? 'Turn off Catalog Only mode so clients can open collections.'
                   : !hasTmdbKey
                     ? 'Add a TMDB key in Integrations to open themes.'
-                    : 'Works with any enabled Movies Search provider.'}
+                    : 'Your movie search stays unchanged. Spelling suggestions only apply to explicit theme requests with no movie results.'}
                 control={
                   <Switch
                     id="movie-themes"

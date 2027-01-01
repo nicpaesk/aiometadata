@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { cursorAudience, cursorKey } from './catalogPagination';
 import { __privateTmdbKeywordIndex } from './tmdb-keyword-index';
-import { movieThemeCatalog, movieThemeForQuery, movieThemeMeta, movieThemesEnabled, movieThemeSource } from './movieThemes';
+import { movieThemeCatalog, movieThemeForQuery, movieThemeForSearch, movieThemeMeta, movieThemesEnabled, movieThemeSource } from './movieThemes';
 const { applyCatalogFilters, catalogFiltersActive } = require('../utils/catalogFilters');
 
 const search = { movieThemes: true, providers: { movie: 'tmdb.search' } };
@@ -16,6 +16,9 @@ function loadKeywords() {
     exportDate: '2026-01-02',
     entries: [
       { id: 207317, name: 'christmas' },
+      { id: 258426, name: 'white christmas' }, { id: 18379, name: 'bee' },
+      { id: 385522, name: 'scary' }, { id: 977, name: 'cat' },
+      { id: 900010, name: 'gremlin' },
       { id: 10150, name: 'end of the world' },
       { id: 4379, name: 'time travel' },
       { id: 234213, name: 'sword and sorcery' },
@@ -345,4 +348,48 @@ test('translated requests select one shared keyword, respecting profile language
   assert.equal((await movieThemeForQuery('猫の映画。', { ...config, language: 'ja' }))?.name, '猫');
   assert.equal((await movieThemeForQuery('films sur roller-skating', config))?.id, 'aiom.theme:6234');
   assert.equal(await movieThemeForQuery('films sur un sujet complètement inconnu', config), null);
+});
+
+test('a literal keyword can accompany the identical movie without changing provider data', async () => {
+  const movies = Object.freeze([Object.freeze({ name: 'White Christmas' }), Object.freeze({ name: 'Christmas' })]);
+  for (const [query, id] of Object.entries({
+    '  WHITE  Christmas ': 258426, 'christmas movies': 207317, 'movies about christmas': 207317,
+    'home movies': 239660, 'films de Noël': 207317, 'whodunit?': 381354, 'whodunit': 12570,
+  })) {
+    const card = await movieThemeForSearch(query, config, movies);
+    assert.equal(card?.id, 'aiom.theme:' + id, query);
+  }
+  assert.deepEqual(movies.map(row => row.name), ['White Christmas', 'Christmas']);
+  assert.equal(await movieThemeForSearch('white christmas', { ...config, exclusionTmdbKeywords: ['white christmas'] }, movies), null);
+  assert.equal(await movieThemeForSearch('romantic comedy', { ...config, exclusionTmdbKeywords: ['romcom'] }, []), null);
+});
+
+test('bare titles never lose words, punctuation or a plural, even with no provider hits', async () => {
+  for (const query of ['Scary Movie', 'Bee Movie', 'Gremlins', 'Cats', 'Zombies', 'Whodunit!', 'Noel',
+    'White Christmas (1954)', 'The White Christmas', 'christams', 'tt11617414', 'tmdb:238']) {
+    assert.equal(await movieThemeForSearch(query, config, [{ name: query }]), null, query);
+    assert.equal(await movieThemeForSearch(query, config, []), null, query);
+  }
+});
+
+test('a film name or original title wins against guesses even after a plural movie suffix', async () => {
+  for (const hit of [
+    { name: 'The Christams (1998)' }, { title: 'CHRISTAMS' }, { name: 'Autre', originalTitle: 'Christams' },
+    { name: 'Autre', original_title: 'Christams' }, { name: 'Another Movie' },
+  ]) {
+    assert.equal(await movieThemeForSearch('Christams movies', config, [hit]), null);
+  }
+  assert.equal(await movieThemeForSearch('Cats movies', config, [{ name: 'Other' }, { name: 'Cats' }]), null);
+  assert.equal(await movieThemeForSearch('Noel movies', config, [{ name: 'Noel' }]), null);
+  assert.equal(await movieThemeForSearch('films de Noël', config, [{ name: 'Films de Noël' }]), null);
+  assert.equal((await movieThemeForSearch('Christams movies', config, []))?.id, 'aiom.theme:207317');
+  assert.equal((await movieThemeForSearch('movies about time travel', config, [{ name: 'Time Travel' }]))?.id, 'aiom.theme:4379');
+  assert.equal((await movieThemeForSearch('films about cats', config, []))?.id, 'aiom.theme:977');
+});
+
+test('a broken optional theme cannot fail a title search', async () => {
+  const movies = Object.freeze([Object.freeze({ name: 'Christmas' })]);
+  const unavailable = { ...config, get exclusionTmdbKeywords(): string[] { throw new Error('test failure'); } };
+  assert.equal(await movieThemeForSearch('christmas', unavailable, movies), null);
+  assert.equal(movies[0].name, 'Christmas');
 });
