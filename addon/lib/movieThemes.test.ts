@@ -46,6 +46,8 @@ function loadKeywords() {
       { id: 280112, name: 'marie' }, { id: 330497, name: 'mary' }, { id: 371802, name: 'marines' },
       { id: 900003, name: 'råven' }, { id: 900004, name: 'ráven' },
       { id: 900005, name: '☆' },
+      { id: 900006, name: 'avalar' }, { id: 900007, name: 'snowing' },
+      { id: 900008, name: 'melancholic' }, { id: 900009, name: 'watchman' },
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
@@ -288,7 +290,7 @@ test('including watched movies overrides only Hide Watched on the transient cata
 
 test('retain exact spelling within a collision and prefer an indexed name over nested grammar', async () => {
   for (const [query, id] of Object.entries({
-    'roller skating movies': 155720, 'films about roller-skating': 6234,
+    'christmas-movies': 207317, 'roller skating movies': 155720, 'films about roller-skating': 6234,
     'whodunit? movies': 381354, 'whodunit movies': 12570,
     'film about film movies': 335944, 'environmentally-themed movies': 333257,
     'krakow poland films': 2446, 'noël movies': 327213, '猫 movies': 346999,
@@ -309,7 +311,9 @@ test('apply canonical preferences to corrected spellings, stopping on ambiguous 
     assert.equal(await movieThemeForQuery(query, blocked), null);
   }
   assert.equal(await movieThemeForQuery('movies about maries', config), null);
-  assert.equal(await movieThemeForQuery('christmqs', config), null);
+  for (const q of ['christmqs', 'avatar movies', 'knowing films', 'films about watchmen', 'melancholia movies']) {
+    assert.equal(await movieThemeForQuery(q, config), null, q);
+  }
   assert.equal((await movieThemeForQuery('christmqs movies', config))?.id, 'aiom.theme:207317');
 });
 
@@ -338,6 +342,7 @@ test('translated requests select one shared keyword, respecting profile language
     assert.equal(await movieThemeCatalog('207317', restricted), null);
   }
   assert.equal((await movieThemeForQuery('猫の映画', config))?.id, 'aiom.theme:346999');
+  assert.equal((await movieThemeForQuery('猫の映画。', { ...config, language: 'ja' }))?.name, '猫');
   assert.equal((await movieThemeForQuery('films sur roller-skating', config))?.id, 'aiom.theme:6234');
   assert.equal(await movieThemeForQuery('films sur un sujet complètement inconnu', config), null);
 });
