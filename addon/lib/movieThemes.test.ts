@@ -290,7 +290,7 @@ test('including watched movies overrides only Hide Watched on the transient cata
 
 test('retain exact spelling within a collision and prefer an indexed name over nested grammar', async () => {
   for (const [query, id] of Object.entries({
-    'roller skating movies': 155720, 'films about roller-skating': 6234,
+    'christmas-movies': 207317, 'roller skating movies': 155720, 'films about roller-skating': 6234,
     'whodunit? movies': 381354, 'whodunit movies': 12570,
     'film about film movies': 335944, 'environmentally-themed movies': 333257,
     'krakow poland films': 2446, 'noël movies': 327213, '猫 movies': 346999,
@@ -342,6 +342,7 @@ test('translated requests select one shared keyword, respecting profile language
     assert.equal(await movieThemeCatalog('207317', restricted), null);
   }
   assert.equal((await movieThemeForQuery('猫の映画', config))?.id, 'aiom.theme:346999');
+  assert.equal((await movieThemeForQuery('猫の映画。', { ...config, language: 'ja' }))?.name, '猫');
   assert.equal((await movieThemeForQuery('films sur roller-skating', config))?.id, 'aiom.theme:6234');
   assert.equal(await movieThemeForQuery('films sur un sujet complètement inconnu', config), null);
 });

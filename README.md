@@ -135,7 +135,7 @@ Try `christmas movies`, `films about time travel`, `WW2 films` or `movies based 
 
 The matcher preserves punctuation when multiple tags share a normalized spelling. For example, `roller skating` and `roller-skating` have different TMDB IDs. You can omit Latin accents in explicit requests when the result is unambiguous. Single Han, kana or Hangul characters need a movie phrase such as `猫の映画`.
 
-Alongside English, the addon recognizes movie requests in French, Spanish, Portuguese, German, Italian, Dutch, Polish, Russian, Arabic, Chinese, Japanese and Korean. Try `films de Noël`, `películas de Navidad` or `关于时间旅行的电影`. Twelve common topics have translated aliases and display names based on your configured language. Other topics use the installed keyword names. A bare name like `Noël` keeps its own indexed identity. Translations and typo recovery run locally.
+Alongside English, the addon recognizes movie requests in French, Spanish, Portuguese, German, Italian, Dutch, Polish, Russian, Arabic, Chinese, Japanese and Korean. Try `films de Noël`, `películas de Navidad` or `关于时间旅行的电影`. Sixteen common topics have translated aliases and display names based on your configured language. Other topics use the installed keyword names. A bare name like `Noël` keeps its own indexed identity. Translations and typo recovery run locally.
 
 The card opens a temporary collection of films tagged with that keyword. Discover requests start when you open the card. All themes share a hidden source catalog. Opening one leaves your saved catalogs and Home unchanged.
 

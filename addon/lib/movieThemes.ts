@@ -6,7 +6,7 @@ import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
-import { translatedThemeTitle } from './movieThemeLanguages';
+import { themeLocale, translatedThemeTitle } from './movieThemeLanguages';
 import { resolveMovieTheme } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
@@ -56,10 +56,12 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean, language?: strin
     if (/^(?:ii|iii|iv|ufo|usa|tv|dna)$/.test(word)) return word.toUpperCase();
     return word[0].toUpperCase() + word.slice(1);
   });
+  const locale = themeLocale(language);
+  const appendMovies = (!locale || locale === 'en') && !title.includes(' ');
   return {
     id: THEME_PREFIX + keyword.id,
     type: 'movie',
-    name: translatedThemeTitle(keyword.label, language) ?? (title.includes(' ') ? title : `${title} Movies`),
+    name: translatedThemeTitle(keyword.label, language) ?? (appendMovies ? `${title} Movies` : title),
     collection: full ? { sources: [{ type: 'movie', catalogId: THEME_CATALOG, genre: String(keyword.id), containsCollections: false }] } : {},
   };
 }

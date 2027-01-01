@@ -83,7 +83,7 @@ function* corrections(key: string) {
 
 const generic = /^(?:(?:movies?|films?)(?: about| with| on| featuring| involving| based on)?|the|of|and|a|an|with|about|featuring|(?:imdb )?tt\d+|tmdb \d+|\d+)$/;
 const prefix = /^(?:movies?|films?) (?:about |featuring |with |on |involving |(?=based on ))/;
-const suffix = / (?:movies?|films?)[.!?]*$/u;
+const suffix = /(?: |[-–—])(?:movies?|films?)[.!?。！？]*$/u;
 const singleTopic = /^[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
 
 function searchable(key: string, explicit: boolean) {
