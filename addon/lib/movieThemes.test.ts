@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { cursorAudience, cursorKey } from './catalogPagination';
 import { __privateTmdbKeywordIndex } from './tmdb-keyword-index';
-import { movieThemeCatalog, movieThemeForQuery, movieThemeForSearch, movieThemeMeta, movieThemesEnabled, movieThemeSource } from './movieThemes';
+import { movieThemeCatalog, movieThemeForQuery, movieThemeForSearch, movieThemesForSearch, themeTitleSuggestions, movieThemeMeta, movieThemesEnabled, movieThemeSource } from './movieThemes';
 const { applyCatalogFilters, catalogFiltersActive } = require('../utils/catalogFilters');
 
 const search = { movieThemes: true, providers: { movie: 'tmdb.search' } };
@@ -383,7 +383,7 @@ test('a film name or original title wins against guesses even after a plural mov
   ]) {
     assert.equal(await movieThemeForSearch('Christams movies', config, [hit]), null);
   }
-  assert.equal(await movieThemeForSearch('Cats movies', config, [{ name: 'Other' }, { name: 'Cats' }]), null);
+  assert.equal((await movieThemeForSearch('Cats movies', config, [{ name: 'Other' }, { name: 'Cats' }]))?.id, 'aiom.theme:977');
   assert.equal(await movieThemeForSearch('Noel movies', config, [{ name: 'Noel' }]), null);
   assert.equal(await movieThemeForSearch('films de Noël', config, [{ name: 'Films de Noël' }]), null);
   assert.equal((await movieThemeForSearch('Christams movies', config, []))?.id, 'aiom.theme:207317');
@@ -391,13 +391,11 @@ test('a film name or original title wins against guesses even after a plural mov
   assert.equal((await movieThemeForSearch('films about cats', config, []))?.id, 'aiom.theme:977');
 });
 
-test('a trailing movies word alone cannot turn an unfamiliar plural title into a different topic', async () => {
-  for (const hits of [[], [{ name: 'A different movie' }]]) {
-    for (const q of ['Gremlins movies', 'Frances films', 'Cats movies']) {
-      assert.equal(await movieThemeForSearch(q, config, hits), null, q);
-    }
+test('a verified plural topic can coexist with a matching title, and an exact plural has priority', async () => {
+  for (const hits of [[], [{ name: 'A different movie' }], [{ name: 'Gremlins' }, { name: 'Frances' }, { name: 'Vampires' }]]) {
+    assert.equal(await movieThemeForSearch('Frances', config, hits), null);
     for (const [q, id] of Object.entries({
-      'movies about gremlins': 10005, 'films about cats': 977, 'France films': 254,
+      'Gremlins movies': 10005, 'Cats movies': 977, 'Frances films': 254, 'movies about gremlins': 10005, 'films about cats': 977, 'France films': 254,
       'gremlin movies': 10005, 'zombies movies': 12377, 'vampires movies': 378031,
     })) {
       assert.equal((await movieThemeForSearch(q, config, hits))?.id, 'aiom.theme:' + id, q);
@@ -414,6 +412,63 @@ test('a provider miss is not evidence that a valid title needs a spelling edit',
     'vampir films': 338366, 'zoombie movies': 349299, 'christams movies': 207317,
   })) {
     assert.equal((await movieThemeForSearch(query, config, []))?.id, 'aiom.theme:' + id, query);
+  }
+});
+
+test('one literal subject lookup on an empty page keeps exact titles and remakes only', async () => {
+  const calls: string[] = [];
+  const matches = [{ name: 'Gremlins' }, { name: 'Localized', originalTitle: 'GREMLINS' }];
+  const search = async (term: string) => {
+    calls.push(term);
+    return { metas: [...matches, { name: 'Gremlin' }, { name: 'Gremlins 2' }, { name: 'The Gremlins' }] };
+  };
+  for (const provider of ['tmdb.search', 'hybrid.search', 'imdb.suggestions.search']) {
+    assert.deepEqual(await themeTitleSuggestions('Gremlins movies', config, provider, { metas: [] }, search), matches);
+    assert.deepEqual(calls.splice(0), ['Gremlins']);
+    await themeTitleSuggestions('Frances films', config, provider, { metas: [] }, search);
+    assert.deepEqual(calls.splice(0), ['Frances']);
+  }
+  assert.deepEqual(await themeTitleSuggestions('Christmas films', config, 'tmdb.search', { metas: [] }, search), []);
+  assert.deepEqual(calls, ['Christmas']);
+});
+
+test('never retry a bare title, guessed spelling, blocked theme, error or a populated search', async () => {
+  const calls: string[] = [];
+  const search = async (term: string) => { calls.push(term); return { metas: [] }; };
+  const empty = { metas: [] };
+  for (const term of ['Gremlins', 'Bee Movie', 'Christams movies', 'Sliver movies', 'movies about gremlins',
+    'Home movies', 'tt11617414 movies', 'WWII films']) {
+    await themeTitleSuggestions(term, config, 'hybrid.search', empty, search);
+  }
+  for (const page of [{ metas: [{ name: 'Gremlins' }] }, { ...empty, partial: true },
+    { ...empty, error: 'failed' }, { ...empty, hybridRanking: { first: [{}] } }]) {
+    await themeTitleSuggestions('Gremlins movies', config, 'hybrid.search', page, search);
+  }
+  await themeTitleSuggestions('Gremlins movies', config, 'gemini.search', empty, search);
+  await themeTitleSuggestions('Gremlins movies', { ...config, exclusionTmdbKeywords: ['gremlin'] }, 'tmdb.search', empty, search);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await themeTitleSuggestions('Gremlins movies', config, 'tmdb.search', empty,
+    async () => { throw new Error('test provider unavailable'); }), []);
+});
+
+test('two indexed readings are independently clickable, filterable and never guessed from typos', async () => {
+  const ids = async (q: string, context = config) => (await movieThemesForSearch(q, context, [{ name: 'Maries' }]))
+    .map(card => card.id);
+  for (const q of ['Maries movies', 'movies about maries']) {
+    assert.deepEqual(await ids(q), ['aiom.theme:280112', 'aiom.theme:330497']);
+  }
+  const filtered = { ...config, exclusionTmdbKeywords: ['marie'] };
+  assert.deepEqual(await ids('Maries movies', filtered), ['aiom.theme:330497']);
+  assert.deepEqual(await ids('Maries'), []);
+  assert.deepEqual(await ids('raven movies'), ['aiom.theme:900003', 'aiom.theme:900004']);
+  assert.deepEqual(await ids('råven movies'), ['aiom.theme:900003']);
+  assert.deepEqual(await ids('roller/skating movies'), ['aiom.theme:6234', 'aiom.theme:155720']);
+  assert.deepEqual(await ids('roller skating movies'), ['aiom.theme:155720']);
+  assert.deepEqual(await ids('abcdef movies'), []);
+  assert.deepEqual(await ids('movieses movies'), []);
+  for (const id of ['280112', '330497']) {
+    const meta = await movieThemeMeta('aiom.theme:' + id, config);
+    assert.equal(meta?.collection?.sources[0].genre, id);
   }
 });
 

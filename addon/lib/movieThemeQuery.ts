@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { localizedTopic, translatedTopics } from './movieThemeLanguages';
-import { getTmdbKeywordIndexStats, foldLatinAccents, keywordSpelling, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { getTmdbKeywordIndexStats, foldLatinAccents, keywordSpelling, keywordChoices, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 
 type Lookup = (key: string) => ResolvedTmdbKeyword | null;
 
@@ -42,12 +42,15 @@ function uniqueMatch(keys: Iterable<string>, lookup: Lookup): ResolvedTmdbKeywor
   return match;
 }
 
-// Only inflect the last word. An indexed plural always wins over a guess.
+// Only inflect the final English word. A literal plural always wins.
+// Even a name such as "Frances" can suggest France in a separate row.
+// Never use the singular as the movie search term.
 function singulars(key: string): string[] {
-  if (!/[a-z]{3}s$/.test(key) || /(?:ss|us|is|ous|news|series|species)$/.test(key)) return [];
-  const forms = [key.slice(0, -1)];
-  if (/(?:ches|shes|xes|zes|sses|oes)$/.test(key)) forms.push(key.slice(0, -2));
-  if (key.endsWith('ies')) forms.push(key.slice(0, -3) + 'y');
+  if (!/(?:^|[ -])[a-z]{2,}s$/.test(key) || /(?:ss|us|is|ous|news|series|species)$/.test(key)) return [];
+  const forms: string[] = [];
+  if (!/(?:[sxz]|ch|sh|[^aeiou]y)s$/.test(key)) forms.push(key.slice(0, -1));
+  if (/(?:ches|shes|[xzs]es|[^aeiou]oes)$/.test(key)) forms.push(key.slice(0, -2));
+  if (/[^aeiou]ies$/.test(key)) forms.push(key.slice(0, -3) + 'y');
   if (key.endsWith('ves')) forms.push(key.slice(0, -3) + 'f', key.slice(0, -3) + 'fe');
   return forms;
 }
@@ -126,9 +129,21 @@ function searchable(key: string, explicit: boolean) {
   return !generic.test(key) && (Array.from(key).length >= 2 || (explicit && singleTopic.test(key)));
 }
 
+// A plural can legitimately name two different indexed topics. Never
+// collapse them to one arbitrary ID, and never expand a spelling guess.
+function inflections(subject: string, lookup: Lookup): ResolvedTmdbKeyword[] | null {
+  const found = new Map<number, ResolvedTmdbKeyword>();
+  for (const form of singulars(subject)) {
+    if (!searchable(normalizeTmdbKeywordName(form), false)) continue;
+    const match = lookup(form);
+    if (match) found.set(match.id, match);
+  }
+  return found.size ? Array.from(found.values()) : null;
+}
+
 // Passing movie results applies the stricter public search policy, even for
 // an empty result set. A direct keyword query has no title search context.
-export async function resolveMovieTheme(query: string, movies?: readonly TitleHit[]): Promise<ResolvedTmdbKeyword | null> {
+async function resolveTopic(query: string, movies?: readonly TitleHit[]): Promise<ResolvedTmdbKeyword | readonly ResolvedTmdbKeyword[] | null> {
   if (typeof query !== 'string' || !query || query.length > 512) return null;
   const spelling = keywordSpelling(query);
   const full = normalizeTmdbKeywordName(spelling);
@@ -161,10 +176,15 @@ export async function resolveMovieTheme(query: string, movies?: readonly TitleHi
       return preferred(key, text);
     };
     if (!framed || titleMatches(spelling, movies)) return literal(spelling);
-    // Also protect a title followed by "movies". An explicit prefix such as
-    // "movies about Christmas" continues to denote a topic.
-    if (plural && !prefix.test(spelling) && titleMatches(plural, movies)) {
-      return literal(spelling) ?? literal(plural);
+    // For "Gremlins movies" keep Gremlins in the movie row and look for
+    // the indexed singular below. Preserve punctuation before attempting
+    // any nested grammar, regardless of whether a film was returned.
+    if (plural) {
+      const alias = aliases.get(full);
+      const match = (alias ? lookup(alias) : null) ?? literal(spelling) ?? literal(plural)
+        ?? inflections(plural, literal);
+      if (match) return match;
+      if (!prefix.test(spelling) && titleMatches(plural, movies)) return null;
     }
   }
 
@@ -186,7 +206,13 @@ export async function resolveMovieTheme(query: string, movies?: readonly TitleHi
     const key = normalizeTmdbKeywordName(original);
     if (!searchable(key, true)) continue;
     const literal = preferred(key, original);
-    if (literal) return literal;
+    if (literal) {
+      if (!aliases.has(key) && keywordSpelling(literal.label) !== original) {
+        const choices = keywordChoices(key);
+        if (choices.length > 1) return choices;
+      }
+      return literal;
+    }
   }
 
   const topic = normalizeTmdbKeywordName(inner);
@@ -199,18 +225,32 @@ export async function resolveMovieTheme(query: string, movies?: readonly TitleHi
   }
   if (explicit) {
     const accented = accentedKeyword(subject);
+    if (accented === null) return keywordChoices(subject, true);
     if (accented !== undefined) return accented;
   }
-  const singular = uniqueMatch(singulars(subject), preferred);
-  // "Gremlins movies" could be a title search even when the provider
-  // missed it. "Movies about gremlins" explicitly asks for a topic.
-  if (singular && plural && phrase === spelling && !knownTopic(singular)) return null;
+  const singular = inflections(subject, preferred);
   if (singular !== null || !explicit) return singular ?? null;
   // Only a failed explicit topic search can suggest a different spelling.
-  // Never send corrected text to a movie provider or retry a search.
+  // Never send a correction to a movie provider.
   if (movies?.length) return null;
   // Keep alternative spellings in the ambiguity check, even when they
   // would not qualify as a correction on their own.
   const correction = uniqueMatch(corrections(subject), preferred);
   return correction && knownTopic(correction) ? correction : null;
+}
+
+export async function resolveMovieThemes(query: string, movies?: readonly TitleHit[]): Promise<readonly ResolvedTmdbKeyword[]> {
+  const result = await resolveTopic(query, movies);
+  if (!result) return [];
+  return 'id' in result ? [result] : result.slice(0, 2);
+}
+
+// Keep the user's subject verbatim. Full-phrase labels, aliases, translated
+// names and typo suggestions are not evidence for a second title lookup.
+export function exactThemeSubject(query: string, keyword: ResolvedTmdbKeyword): string | null {
+  const subject = query.trim().match(/^(.+?)\s+(?:movies|films)[.?!]*$/iu)?.[1];
+  if (!subject || prefix.test(keywordSpelling(query))) return null;
+  const key = keywordSpelling(subject);
+  const label = keywordSpelling(keyword.label);
+  return key === label || singulars(key).includes(label) ? subject : null;
 }
