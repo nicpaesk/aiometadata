@@ -4,12 +4,12 @@ import { tmdbCertificationFilter } from '../utils/ageRating';
 import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
-import { normalizeTmdbKeywordName, resolveTmdbKeywordById, resolveTmdbKeywordByName, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { resolveTmdbKeywordById, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { resolveMovieTheme } from './movieThemeQuery';
 import type { UserConfig } from '../types';
 
 export const THEME_PREFIX = 'aiom.theme:';
 export const THEME_CATALOG = 'aiom.themes';
-const aliases = new Map([['end of world', 'end of the world']]);
 
 export function movieThemesEnabled(config: UserConfig, scope: TagScope): boolean {
   const search = config.search;
@@ -36,9 +36,19 @@ function allowed(keyword: ResolvedTmdbKeyword | null, config: UserConfig) {
   return keyword;
 }
 
+const titles = new Map([
+  ['artificial intelligence (a.i.)', 'Artificial Intelligence'],
+  ['mixed martial arts (mma)', 'Mixed Martial Arts (MMA)'],
+  ['based on true story', 'Based on a True Story'],
+  ['romcom', 'Romantic Comedy'],
+]);
+
 function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
-  const title = keyword.label.replace(/\b[a-z]+/gi, (word, index) =>
-    index && ['of', 'the', 'and'].includes(word) ? word : word[0].toUpperCase() + word.slice(1));
+  const title = titles.get(keyword.label) ?? keyword.label.replace(/[\p{L}\p{M}'’]+/gu, (word, index) => {
+    if (index && ['a', 'an', 'of', 'on', 'the', 'and', 'or', 'in'].includes(word)) return word;
+    if (/^(?:ii|iii|iv|ufo|usa|tv|dna)$/.test(word)) return word.toUpperCase();
+    return word[0].toUpperCase() + word.slice(1);
+  });
   return {
     id: THEME_PREFIX + keyword.id,
     type: 'movie',
@@ -48,11 +58,9 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean) {
 }
 
 export async function movieThemeForQuery(query: string, config: UserConfig) {
-  if (/^(?:tt\d+|tmdb:\d+)$/i.test(query.trim())) return null;
-  const key = normalizeTmdbKeywordName(query).replace(/(?:^| )movies$/, '');
-  if (!key) return null;
-  // A cold or unavailable export must not hold up the normal movie results.
-  const keyword = allowed(await resolveTmdbKeywordByName(aliases.get(key) ?? key, 750).catch(() => null), config);
+  // Filter the selected keyword exactly once. A blocked match must not fall
+  // through to a differently spelled tag and reveal the same theme.
+  const keyword = allowed(await resolveMovieTheme(query), config);
   return keyword ? themeCard(keyword, false) : null;
 }
 

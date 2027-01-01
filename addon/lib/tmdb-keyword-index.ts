@@ -35,6 +35,7 @@ export interface ResolvedTmdbKeyword {
 }
 
 const entriesByNormalizedName = new Map<string, ResolvedTmdbKeyword>();
+const alternateSpellings: ResolvedTmdbKeyword[] = [];
 let entriesById: Map<number, ResolvedTmdbKeyword> | undefined;
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
@@ -43,10 +44,12 @@ let loadedKeywordCount = 0;
 
 export function normalizeTmdbKeywordName(value: string): string {
   return String(value || '')
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/\+/g, ' plus ')
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    // Dropping non-ASCII letters turned unrelated names such as "école" into "cole".
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -200,15 +203,19 @@ async function loadKeywordExport(): Promise<KeywordIndexPayload> {
 
 function rebuildIndex(payload: KeywordIndexPayload): void {
   entriesByNormalizedName.clear();
+  alternateSpellings.length = 0;
   entriesById = undefined;
   loadedKeywordCount = 0;
 
   for (const entry of payload.entries || []) {
     const normalized = normalizeTmdbKeywordName(entry.name);
-    if (!normalized) continue;
+    if (!normalized || !Number.isSafeInteger(entry.id) || entry.id <= 0) continue;
 
     const resolved = { id: Number(entry.id), label: entry.name };
     const existing = entriesByNormalizedName.get(normalized);
+    // Search has one deterministic winner. Older cards can still point at
+    // another valid ID with the same spelling after normalization.
+    if (existing) alternateSpellings.push(resolved.id < existing.id ? existing : resolved);
     if (!existing || resolved.id < existing.id) {
       entriesByNormalizedName.set(normalized, resolved);
     }
@@ -234,19 +241,21 @@ export async function initializeTmdbKeywordIndex(): Promise<void> {
   await initializePromise;
 }
 
-export async function resolveTmdbKeywordByName(
-  name: string,
-  timeoutMs?: number
-): Promise<ResolvedTmdbKeyword | null> {
-  if (!normalizeTmdbKeywordName(name)) return null;
-
+/** Wait once per query, even when trying several normalized spellings. */
+export async function tmdbKeywordLookup(timeoutMs?: number) {
   if (!initialized) {
     const loading = initializeTmdbKeywordIndex();
     await (timeoutMs ? withTimeout(loading, timeoutMs, 'TMDB keyword lookup') : loading);
   }
+  return (key: string) => entriesByNormalizedName.get(key) ?? null;
+}
 
+export async function resolveTmdbKeywordByName(
+  name: string,
+  timeoutMs?: number
+): Promise<ResolvedTmdbKeyword | null> {
   const normalized = normalizeTmdbKeywordName(name);
-  return entriesByNormalizedName.get(normalized) || null;
+  return normalized ? (await tmdbKeywordLookup(timeoutMs))(normalized) : null;
 }
 
 /** Allocate a reverse lookup only on instances that open a keyword by ID. */
@@ -255,6 +264,7 @@ export async function resolveTmdbKeywordById(id: number): Promise<ResolvedTmdbKe
   if (!entriesById) {
     entriesById = new Map();
     for (const keyword of entriesByNormalizedName.values()) entriesById.set(keyword.id, keyword);
+    for (const keyword of alternateSpellings) entriesById.set(keyword.id, keyword);
   }
   return entriesById.get(id) ?? null;
 }

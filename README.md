@@ -131,7 +131,9 @@ All configuration is managed via the `/configure` UI and saved per-user (UUID) i
 
 Turn on **Movie Themes** in Search Settings to add a collection to matching movie searches in clients that support addon collections. Leave Catalog Only mode off, provide TMDB access, and refresh the installed manifest. Any enabled Movies Search provider works. The setting is off by default.
 
-Try `christmas movies`, `end of world movies`, or any TMDB keyword such as `time travel`. The addon checks its local keyword index and only requests Discover pages when you open the collection. All themes share a hidden source catalog. Opening one leaves your saved catalogs and Home unchanged.
+Try `christmas movies`, `films about time travel`, `WW2 films` or `movies based on a true story`. The addon looks up any TMDB keyword in the local export. It keeps whole phrases such as `home movies` intact. Common aliases such as `xmas` and `christmas` point to the same card. If the full phrase has no match, it can also recognize plurals and simple typing mistakes in explicit movie or film requests. Ambiguous corrections are skipped. The English phrase rules leave the original title search unchanged.
+
+The card opens a temporary collection of films tagged with that keyword. Discover requests start when you open the card. All themes share a hidden source catalog. Opening one leaves your saved catalogs and Home unchanged.
 
 Themes follow your content restrictions and Hide Watched settings. Enable **Include watched movies in themes** to let AIOStreams filter by the active profile’s history while other catalogs keep their usual settings.
 

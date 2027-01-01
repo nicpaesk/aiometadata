@@ -572,7 +572,7 @@ export function SearchSettings() {
             <CardHeader>
               <CardTitle>Movie Themes</CardTitle>
               <CardDescription>
-                Search for a TMDB keyword like “christmas movies” or “time travel” to browse a collection alongside movie results in compatible clients. Requires TMDB access.
+                Try “Christmas movies”, “films about time travel” or “WW2 films” to browse a theme alongside movie results in compatible clients. Requires TMDB access.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
