@@ -584,7 +584,7 @@ export function SearchSettings() {
                   ? 'Turn off Catalog Only mode so clients can open collections.'
                   : !hasTmdbKey
                     ? 'Add a TMDB key in Integrations to open themes.'
-                    : 'Your movie search stays unchanged. Spelling suggestions only apply to explicit theme requests with no movie results.'}
+                    : 'Open a theme to browse movies tagged with that TMDB keyword.'}
                 control={
                   <Switch
                     id="movie-themes"
@@ -596,6 +596,18 @@ export function SearchSettings() {
               />
               {config.search.movieThemes && !config.catalogModeOnly && hasTmdbKey && (
                 <>
+                  <SettingRow
+                    htmlFor="movie-themes-similar-spellings"
+                    label="Suggest similar spellings"
+                    description="Keep exact matches and show up to one more TMDB keyword with a similar spelling, labeled as a suggestion. Your movie search text stays unchanged."
+                    control={
+                      <Switch
+                        id="movie-themes-similar-spellings"
+                        checked={config.search.movieThemesSimilarSpellings === true}
+                        onCheckedChange={movieThemesSimilarSpellings => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemesSimilarSpellings } }))}
+                      />
+                    }
+                  />
                   <SettingRow
                     htmlFor="movie-themes-related-keywords"
                     label="Include related keywords"

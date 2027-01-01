@@ -472,6 +472,32 @@ test('two indexed readings are independently clickable, filterable and never gue
   }
 });
 
+test('similar spellings are optional, ranked after exact keywords and never replace the movie', async () => {
+  const similar = { ...config, search: { ...search, movieThemesSimilarSpellings: true } };
+  const hits = Object.freeze([Object.freeze({ name: 'Knowing' })]);
+  assert.deepEqual(await movieThemesForSearch('Knowing', config, hits), []);
+  const suggestions = await movieThemesForSearch('Knowing', similar, hits);
+  assert.deepEqual(suggestions.map(x => x.name), ['Similar spelling · Snowing Movies']);
+  assert.equal(hits[0].name, 'Knowing');
+  const terms: string[] = [];
+  const recovered = await themeTitleSuggestions('Knowing movies', similar, 'tmdb.search', { metas: [] }, async term => {
+    terms.push(term);
+    return { metas: [{ name: 'Knowing' }, { name: 'Snowing' }] };
+  });
+  assert.deepEqual(terms, ['Knowing']);
+  assert.deepEqual(recovered, [{ name: 'Knowing' }]);
+  assert.deepEqual((await movieThemesForSearch('Zoombie movies', similar, [])).map(x => x.id),
+    ['aiom.theme:349299', 'aiom.theme:12377']);
+  const excluded = { ...similar, exclusionTmdbKeywords: ['vampire'] };
+  assert.deepEqual((await movieThemesForSearch('Vampir films', excluded, [])).map(x => x.id), ['aiom.theme:338366']);
+  assert.deepEqual(await movieThemesForSearch('Vampir films', { ...similar, exclusionTmdbKeywords: ['vampir'] }, []), []);
+  const french = await movieThemesForSearch('Vampir films', { ...similar, language: 'fr-FR' }, []);
+  assert.equal(french[1].name, 'Orthographe proche · Vampires');
+  assert.equal(french[1].id, 'aiom.theme:3133');
+  assert.deepEqual(await movieThemesForSearch('abcdef movies', similar, []), []);
+  assert.deepEqual(await movieThemesForSearch('tt0068646', similar, []), []);
+});
+
 test('a broken optional theme cannot fail a title search', async () => {
   const movies = Object.freeze([Object.freeze({ name: 'Christmas' })]);
   const unavailable = { ...config, get exclusionTmdbKeywords(): string[] { throw new Error('test failure'); } };
