@@ -4,9 +4,10 @@ import { tmdbCertificationFilter } from '../utils/ageRating';
 import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
-import { resolveTmdbKeywordById, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 import { resolveMovieTheme } from './movieThemeQuery';
 import type { UserConfig } from '../types';
+const { contentFilterPrint } = require('../utils/catalogFilters');
 
 export const THEME_PREFIX = 'aiom.theme:';
 export const THEME_CATALOG = 'aiom.themes';
@@ -30,7 +31,7 @@ function allowed(keyword: ResolvedTmdbKeyword | null, config: UserConfig) {
   const excluded = Array.isArray(config.exclusionTmdbKeywords) ? config.exclusionTmdbKeywords : [];
   if (!keyword || keywordMatcher(excluded).matches(keyword.label)) return null;
   if (config.exclusionKeywords || config.regexExclusionFilter) {
-    const preview = themeCard(keyword, false);
+    const preview = { ...themeCard(keyword, false), originalTitle: keyword.label };
     if (!filterMetasByRegex([preview], config.exclusionKeywords, config.regexExclusionFilter, '').length) return null;
   }
   return keyword;
@@ -75,17 +76,56 @@ export async function movieThemeMeta(id: string, config: UserConfig) {
   return keyword ? themeCard(keyword, true) : null;
 }
 
+// One-way additions to an opened theme. A search alias can point at the
+// primary keyword, but here we need the distinct tags in the installed export.
+const relatedKeywords = new Map<string, string[]>([
+  ['christmas', [
+    'santa claus', 'saving christmas', 'christmas spirit', 'christmas story',
+    'christmas magic', 'christmas special', 'christmas movie', 'xmas',
+  ]],
+  ['time travel', ['time machine', 'time paradox']],
+  ['end of the world', ['end of world', 'armageddon', 'doomsday']],
+  ['world war ii', ['wwii', 'ww2']],
+  ['zombie', ['zombie apocalypse', 'zombie outbreak']],
+  ['romcom', ['romantic comedy']],
+  ['world war i', ['wwi', 'ww1']],
+]);
+
+async function discoverKeywords(keyword: ResolvedTmdbKeyword, config: UserConfig) {
+  if (config.search?.movieThemesRelatedKeywords !== true) return String(keyword.id);
+  const labels = relatedKeywords.get(normalizeTmdbKeywordName(keyword.label));
+  if (!labels) return String(keyword.id);
+
+  // The primary ID lookup already loaded the index. Never expand a related tag in turn.
+  const lookup = await tmdbKeywordLookup();
+  const ids = new Set([keyword.id]);
+  for (const label of labels) {
+    const related = allowed(lookup(normalizeTmdbKeywordName(label)), config);
+    if (related) ids.add(related.id);
+  }
+  return [...ids].join('|');
+}
+
 /** A request-local Discover definition. The catalog route applies the usual filters and paging. */
 export async function movieThemeCatalog(genre: string, config: UserConfig) {
   const keyword = await keywordForId(genre, config);
   if (!keyword) return null;
+  const withKeywords = await discoverKeywords(keyword, config);
+  const includeWatched = config.search?.movieThemesIncludeWatched === true;
+  const watchedOverride = {
+    hideWatchedTrakt: false, hideWatchedMdblist: false, hideWatchedAnilist: false, hideWatchedSimkl: false,
+  };
+  // These filters also move the cursor, but aren't part of contentFilterPrint.
+  const flags = [
+    config.includeAdult, config.hideUnreleasedDigital, includeWatched,
+    ...Object.keys(watchedOverride).map(flag => !includeWatched && config[flag]),
+  ].map(value => value ? '1' : '0').join('');
+  const pageKey = [withKeywords, contentFilterPrint(config), flags].join('~');
   return {
-    id: 'tmdb.discover.aiom-theme', type: 'movie',
+    id: 'tmdb.discover.aiom-theme', type: 'movie', pageKey,
     metadata: {
-      discover: { params: { with_keywords: String(keyword.id), ...tmdbCertificationFilter(config.ageRating, 'movie') } },
-      ...(config.search?.movieThemesIncludeWatched === true && {
-        hideWatchedTrakt: false, hideWatchedMdblist: false, hideWatchedAnilist: false, hideWatchedSimkl: false,
-      }),
+      discover: { params: { with_keywords: withKeywords, ...tmdbCertificationFilter(config.ageRating, 'movie') } },
+      ...(includeWatched && watchedOverride),
     },
   };
 }

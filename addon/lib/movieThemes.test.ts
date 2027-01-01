@@ -2,14 +2,16 @@
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
+import { cursorAudience, cursorKey } from './catalogPagination';
 import { __privateTmdbKeywordIndex } from './tmdb-keyword-index';
 import { movieThemeCatalog, movieThemeForQuery, movieThemeMeta, movieThemesEnabled, movieThemeSource } from './movieThemes';
 const { applyCatalogFilters, catalogFiltersActive } = require('../utils/catalogFilters');
 
 const search = { movieThemes: true, providers: { movie: 'tmdb.search' } };
 const config = { search };
+const expanded = { search: { ...search, movieThemesRelatedKeywords: true } };
 
-before(() => {
+function loadKeywords() {
   __privateTmdbKeywordIndex.rebuildIndex({
     exportDate: '2026-01-02',
     entries: [
@@ -40,12 +42,37 @@ before(() => {
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
+      // Synthetic IDs ensure related tags are looked up in this export by name.
+      { id: 910001, name: 'santa claus' },
+      { id: 910002, name: 'saving christmas' },
+      { id: 910003, name: 'christmas spirit' },
+      { id: 910004, name: 'christmas story' },
+      { id: 910005, name: 'christmas magic' },
+      { id: 910006, name: 'christmas special' },
+      { id: 910007, name: 'christmas movie' },
+      { id: 910008, name: 'time machine' },
+      { id: 910009, name: 'time paradox' },
+      { id: 910010, name: 'armageddon' },
+      { id: 910011, name: 'doomsday' },
+      { id: 910012, name: 'wwii' },
+      { id: 910013, name: 'zombie apocalypse' },
+      { id: 910014, name: 'zombie outbreak' },
+      { id: 910015, name: 'romcom' },
+      { id: 910016, name: 'romantic comedy' },
+      { id: 910017, name: 'world war i' },
+      { id: 910018, name: 'wwi' },
+      { id: 910019, name: 'ww1' },
+      { id: 910020, name: 'holiday' },
+      { id: 910021, name: 'apocalypse' },
+      { id: 910022, name: 'time loop' },
       // Two equally plausible single-letter insertions for a synthetic typo.
       { id: 900001, name: 'abxcdef' },
       { id: 900002, name: 'abcxdef' },
     ],
   });
-});
+}
+
+before(loadKeywords);
 
 test('only available with an enabled, visible movie search and a meta resource', () => {
   assert.equal(movieThemesEnabled({}, {}), false);
@@ -131,10 +158,98 @@ test('Unicode names remain distinct and alternate IDs remain openable across nor
 });
 
 test('unknown or malformed IDs cannot start an unfiltered Discover query', async () => {
-  for (const genre of ['', 'None', '0', '-1', '12345,4379', '999', '4379&include_adult=true']) {
-    assert.equal(await movieThemeMeta('aiom.theme:' + genre, config), null);
-    assert.equal(await movieThemeCatalog(genre, config), null);
+  for (const genre of ['', 'None', '0', '-1', '12345,4379', '4379|910008', '4379%7C910008', '999', '4379&include_adult=true']) {
+    for (const settings of [config, expanded]) {
+      assert.equal(await movieThemeMeta('aiom.theme:' + genre, settings), null);
+      assert.equal(await movieThemeCatalog(genre, settings), null);
+    }
   }
+});
+
+test('only the opened theme expands, using the ordered OR of its exact tags', async () => {
+  const groups = [
+    ['xmas films', '207317|910001|910002|910003|910004|910005|910006|910007|390909'],
+    ['time travel', '4379|910008|910009'],
+    ['end of world', '10150|156949|910010|910011'],
+    ['WW2 films', '1956|910012|390548'],
+    ['zombies', '12377|910013|910014'],
+    ['romantic comedy', '910015|910016'],
+    ['WWI', '910017|910018|910019'],
+    ['santa claus', '910001'],
+    ['time loop', '910022'],
+    ['vampire', '3133'],
+  ];
+  for (const [query, expected] of groups) {
+    const [primary] = expected.split('|');
+    const card = await movieThemeForQuery(query, expanded);
+    assert.deepEqual(card, await movieThemeForQuery(query, config), query);
+    assert.equal(card.id, 'aiom.theme:' + primary);
+    const meta = await movieThemeMeta(card.id, expanded);
+    assert.deepEqual(meta, await movieThemeMeta(card.id, config));
+    assert.deepEqual(meta.collection.sources, [{ type: 'movie', catalogId: 'aiom.themes', genre: primary }]);
+    assert.equal((await movieThemeCatalog(primary, expanded)).metadata.discover.params.with_keywords, expected);
+    assert.equal((await movieThemeCatalog(primary, config)).metadata.discover.params.with_keywords, primary);
+  }
+});
+
+test('missing, duplicate and invalid related tags cannot replace the indexed primary', async t => {
+  t.after(loadKeywords);
+  __privateTmdbKeywordIndex.rebuildIndex({
+    exportDate: '2026-01-03',
+    entries: [
+      { id: 41, name: 'christmas' }, { id: 42, name: 'santa claus' }, { id: 42, name: 'christmas magic' },
+      { id: -1, name: 'saving christmas' }, { id: 43, name: 'time travel' }, { id: 44, name: 'time loop' },
+    ],
+  });
+  assert.equal((await movieThemeCatalog('41', expanded)).metadata.discover.params.with_keywords, '41|42');
+  assert.equal((await movieThemeCatalog('43', expanded)).metadata.discover.params.with_keywords, '43');
+  assert.equal(await movieThemeCatalog('207317', expanded), null);
+});
+
+test('blocked related tags are omitted by raw label, pattern or display title, while a blocked primary stops the query', async () => {
+  const restricted = {
+    ...expanded, exclusionTmdbKeywords: ['santa claus', 'christmas s*'], exclusionKeywords: 'christmas magic',
+    regexExclusionFilter: '^xmas$', ageRating: 'PG',
+  };
+  const theme = await movieThemeCatalog('207317', restricted);
+  assert.deepEqual(theme.metadata.discover.params, {
+    with_keywords: '207317|910002|910007', certification_country: 'US', certification: 'G|PG',
+  });
+  const byTitle = await movieThemeCatalog('207317', { ...restricted, regexExclusionFilter: '^Xmas Movies$' });
+  assert.deepEqual(byTitle.metadata.discover.params, theme.metadata.discover.params);
+  const blocked = { ...expanded, exclusionTmdbKeywords: ['christmas'] };
+  assert.equal(await movieThemeForQuery('xmas', blocked), null);
+  assert.equal(await movieThemeMeta('aiom.theme:207317', blocked), null);
+  assert.equal(await movieThemeCatalog('207317', blocked), null);
+});
+
+test('theme page and cursor keys follow the effective group and viewer restrictions', async () => {
+  const standard = await movieThemeCatalog('4379', config);
+  const broader = await movieThemeCatalog('4379', expanded);
+  const filtered = await movieThemeCatalog('4379', { ...expanded, exclusionTmdbKeywords: ['time machine'] });
+  const watched = { search: { ...expanded.search, movieThemesIncludeWatched: true } };
+  const allMovies = await movieThemeCatalog('4379', watched);
+  assert.equal((await movieThemeCatalog('4379', { ...watched, hideWatchedTrakt: true })).pageKey, allMovies.pageKey);
+  assert.equal(filtered.metadata.discover.params.with_keywords, '4379|910009');
+  assert.equal(standard.pageKey, (await movieThemeCatalog('4379', { search: { ...search, movieThemesRelatedKeywords: false } })).pageKey);
+  assert.equal(broader.pageKey, (await movieThemeCatalog('4379', expanded)).pageKey);
+  const keys = [
+    standard, broader, filtered,
+    await movieThemeCatalog('4379', { ...expanded, exclusionTmdbKeywords: ['violence'] }),
+    await movieThemeCatalog('4379', { ...expanded, ageRating: 'PG' }),
+    await movieThemeCatalog('4379', { ...expanded, ageRating: 'PG', allowUnratedContent: false }),
+    await movieThemeCatalog('4379', { ...expanded, includeAdult: true }),
+    await movieThemeCatalog('4379', { ...expanded, hideUnreleasedDigital: true }),
+    await movieThemeCatalog('4379', { ...expanded, hideWatchedMdblist: true }),
+    await movieThemeCatalog('4379', { ...expanded, hideWatchedTrakt: true }),
+    await movieThemeCatalog('4379', { ...expanded, hideWatchedSimkl: true }),
+    await movieThemeCatalog('4379', { ...expanded, hideWatchedAnilist: true }),
+    allMovies,
+  ].map(theme => theme.pageKey);
+  assert.equal(new Set(keys).size, keys.length);
+  const cursor = (key: string, viewer: string) => cursorKey('user', 'aiom.themes', 'movie', key, cursorAudience(viewer));
+  assert.notEqual(cursor(standard.pageKey, 'a'), cursor(broader.pageKey, 'a'));
+  assert.notEqual(cursor(broader.pageKey, 'a'), cursor(broader.pageKey, 'b'));
 });
 
 test('blocked keywords and title exclusions apply even to a previously returned ID', async () => {

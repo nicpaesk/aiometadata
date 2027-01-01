@@ -590,18 +590,32 @@ export function SearchSettings() {
                 }
               />
               {config.search.movieThemes && !config.catalogModeOnly && (
-                <SettingRow
-                  htmlFor="movie-themes-watched"
-                  label="Include watched movies in themes"
-                  description="Override Hide Watched only for these collections so a client like AIOStreams can filter by profile."
-                  control={
-                    <Switch
-                      id="movie-themes-watched"
-                      checked={config.search.movieThemesIncludeWatched === true}
-                      onCheckedChange={movieThemesIncludeWatched => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemesIncludeWatched } }))}
-                    />
-                  }
-                />
+                <>
+                  <SettingRow
+                    htmlFor="movie-themes-related-keywords"
+                    label="Include related keywords"
+                    description="Expand selected themes with closely related TMDB tags. For example, Time Travel also includes films tagged Time Machine or Time Paradox."
+                    control={
+                      <Switch
+                        id="movie-themes-related-keywords"
+                        checked={config.search.movieThemesRelatedKeywords === true}
+                        onCheckedChange={movieThemesRelatedKeywords => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemesRelatedKeywords } }))}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    htmlFor="movie-themes-watched"
+                    label="Include watched movies in themes"
+                    description="Override Hide Watched only for these collections so a client like AIOStreams can filter by profile."
+                    control={
+                      <Switch
+                        id="movie-themes-watched"
+                        checked={config.search.movieThemesIncludeWatched === true}
+                        onCheckedChange={movieThemesIncludeWatched => setConfig(prev => ({ ...prev, search: { ...prev.search, movieThemesIncludeWatched } }))}
+                      />
+                    }
+                  />
+                </>
               )}
             </CardContent>
           </Card>
