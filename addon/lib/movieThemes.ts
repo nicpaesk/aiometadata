@@ -6,8 +6,8 @@ import { keywordMatcher } from '../utils/keywordPatterns';
 import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { keywordSpelling, normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
-import { themeLocale, translatedThemeTitle } from './movieThemeLanguages';
-import { exactThemeSubject, resolveMovieThemes, type TitleHit } from './movieThemeQuery';
+import { similarSpellingLabel, themeLocale, translatedThemeTitle } from './movieThemeLanguages';
+import { originalThemeSubject, matchesThemeSubject, resolveMovieThemes, similarMovieTheme, type TitleHit } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
 const { contentFilterPrint } = require('../utils/catalogFilters');
@@ -81,8 +81,16 @@ export async function movieThemeForQuery(query: string, config: UserConfig, movi
 // This path sees the final visible titles without mutating the shared cache.
 export async function movieThemesForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
   try {
-    const topics = await visibleTopics(query, config, movies);
-    return topics.map(topic => themeCard(topic, false, config.language));
+    const topics = await resolveMovieThemes(query, movies);
+    const cards = topics.filter(topic => allowed(topic, config))
+      .map(topic => themeCard(topic, false, config.language));
+    if (config.search?.movieThemesSimilarSpellings !== true || topics.length > 1 || cards.length !== topics.length) return cards;
+    const alternate = await similarMovieTheme(query, topics[0]).catch(() => null);
+    if (alternate && allowed(alternate, config)) {
+      const card = themeCard(alternate, false, config.language);
+      cards.push({ ...card, name: similarSpellingLabel(config.language) + ' · ' + card.name });
+    }
+    return cards;
   } catch {
     // An optional preview must never turn a successful movie search into an error.
     return [];
@@ -107,9 +115,18 @@ export async function themeTitleSuggestions(
     || !Array.isArray(page?.metas) || page.metas.length || page.error || page.partial
     || page.hybridRanking?.first?.length || !/\s(?:movies|films)[.?!]*$/i.test(query.trim())) return [];
   try {
-    const topics = await visibleTopics(query, config, []);
-    const subject = topics.map(topic => exactThemeSubject(query, topic)).find(Boolean);
+    const subject = originalThemeSubject(query);
     if (!subject) return [];
+    const topics = await resolveMovieThemes(query, []);
+    if (topics.length) {
+      if (!topics.some(topic => matchesThemeSubject(subject, topic) && allowed(topic, config))) return [];
+    } else {
+      // "Knowing movies" can offer Snowing as a labeled alternative, but
+      // only "Knowing" may be used to find the movie.
+      if (config.search?.movieThemesSimilarSpellings !== true) return [];
+      const alternative = await similarMovieTheme(query);
+      if (!alternative || !allowed(alternative, config)) return [];
+    }
     const result = await search(subject);
     if (result?.error || !Array.isArray(result?.metas)) return [];
     const exact = keywordSpelling(subject);

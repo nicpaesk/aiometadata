@@ -69,15 +69,16 @@ function knownTopic(keyword: ResolvedTmdbKeyword): boolean {
   return knownTopics.has(normalizeTmdbKeywordName(keyword.label));
 }
 
-// A small, bounded set of exact map probes for explicit theme requests only.
+// A small, bounded set of exact map probes for spelling suggestions.
 // Never scan the export, drop a word or guess between two different matches.
-function* corrections(key: string) {
+function* corrections(key: string, includeAlternatives = false) {
   if (key.length > 32 || !/^[a-z ]+$/.test(key)) return;
   for (const { 0: word, index } of key.matchAll(/[a-z]{6,}/g)) {
     const end = index + word.length;
     for (let i = index; i <= end; i++) {
       const left = key.slice(0, i);
       const right = key.slice(i);
+      if (includeAlternatives && i < end) yield left + right.slice(1);
       if (i > index && i < end) {
         if (key[i] === key[i - 1]) yield left + right.slice(1);
         else yield left.slice(0, -1) + key[i] + key[i - 1] + right.slice(1);
@@ -86,7 +87,7 @@ function* corrections(key: string) {
         yield left + letter + right;
         if (i < end && letter !== key[i]) {
           const candidate = left + letter + right.slice(1);
-          if (knownTopics.has(candidate)) yield candidate;
+          if (includeAlternatives || knownTopics.has(candidate)) yield candidate;
         }
       }
     }
@@ -181,8 +182,14 @@ async function resolveTopic(query: string, movies?: readonly TitleHit[]): Promis
     // any nested grammar, regardless of whether a film was returned.
     if (plural) {
       const alias = aliases.get(full);
-      const match = (alias ? lookup(alias) : null) ?? literal(spelling) ?? literal(plural)
-        ?? inflections(plural, literal);
+      const exact = (alias ? lookup(alias) : null) ?? literal(spelling) ?? literal(plural);
+      if (exact) return exact;
+      // An omitted accent can represent two indexed plurals ("bebes" can
+      // represent "bébés" or "bebês"). Resolve that before removing an s.
+      const key = normalizeTmdbKeywordName(plural);
+      const choices = keywordChoices(key, !lookup(key));
+      if (!aliases.has(key) && choices.length > 1) return choices;
+      const match = inflections(plural, literal);
       if (match) return match;
       if (!prefix.test(spelling) && titleMatches(plural, movies)) return null;
     }
@@ -245,12 +252,39 @@ export async function resolveMovieThemes(query: string, movies?: readonly TitleH
   return 'id' in result ? [result] : result.slice(0, 2);
 }
 
-// Keep the user's subject verbatim. Full-phrase labels, aliases, translated
-// names and typo suggestions are not evidence for a second title lookup.
-export function exactThemeSubject(query: string, keyword: ResolvedTmdbKeyword): string | null {
+// Optional extra card, never a title correction. Prefer an established topic
+// over a less familiar spelling, but do not break ties by ID or probe order.
+export async function similarMovieTheme(query: string, primary?: ResolvedTmdbKeyword) {
+  if (!getTmdbKeywordIndexStats().initialized || typeof query !== 'string' || query.length > 512) return null;
+  const phrase = keywordSpelling(query);
+  const subject = pluralSubject(phrase) ?? phrase.replace(prefix, '');
+  if (!searchable(subject, false) || !/^[a-z ]{6,32}$/.test(subject)) return null;
+  const lookup = await tmdbKeywordLookup();
+  const alternatives = new Map<number, ResolvedTmdbKeyword>();
+  const familiar = new Map<number, ResolvedTmdbKeyword>();
+  for (const candidate of corrections(subject, true)) {
+    if (candidate === subject || !searchable(candidate, false)) continue;
+    const literal = lookup(candidate, candidate);
+    if (!literal || keywordSpelling(literal.label) !== candidate) continue;
+    const canonical = aliases.get(candidate);
+    const topic = (canonical && lookup(canonical)) || literal;
+    if (topic.id === primary?.id) continue;
+    alternatives.set(topic.id, topic);
+    if (knownTopic(topic)) familiar.set(topic.id, topic);
+  }
+  const choices = familiar.size ? familiar : alternatives;
+  return choices.size === 1 ? choices.values().next().value : null;
+}
+
+// Only the subject as typed can become a title search, never a keyword label.
+export function originalThemeSubject(query: string): string | null {
   const subject = query.trim().match(/^(.+?)\s+(?:movies|films)[.?!]*$/iu)?.[1];
   if (!subject || prefix.test(keywordSpelling(query))) return null;
+  return subject;
+}
+
+export function matchesThemeSubject(subject: string, keyword: ResolvedTmdbKeyword): boolean {
   const key = keywordSpelling(subject);
   const label = keywordSpelling(keyword.label);
-  return key === label || singulars(key).includes(label) ? subject : null;
+  return key === label || singulars(key).includes(label);
 }

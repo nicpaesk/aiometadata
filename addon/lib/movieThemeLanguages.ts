@@ -89,6 +89,17 @@ export function themeLocale(language = '') {
   return (language || '').split(/[-_]/)[0].toLowerCase();
 }
 
+const similarLabels = new Map(Object.entries({
+  fr: 'Orthographe proche', es: 'Ortografía similar', pt: 'Grafia semelhante',
+  de: 'Ähnliche Schreibweise', it: 'Grafia simile', nl: 'Vergelijkbare spelling',
+  pl: 'Podobna pisownia', ru: 'Похожее написание', ar: 'تهجئة مشابهة',
+  zh: '相似拼写', ja: '似た表記', ko: '비슷한 철자',
+}));
+
+export function similarSpellingLabel(language?: string): string {
+  return similarLabels.get(themeLocale(language)) ?? 'Similar spelling';
+}
+
 export function translatedThemeTitle(label: string, language?: string): string | undefined {
   if (!Object.hasOwn(labels, label)) return undefined;
   const names: Record<string, string> = labels[label as keyof typeof labels];
