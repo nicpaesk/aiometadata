@@ -44,6 +44,25 @@ The indexer never deletes an existing index. Have the operator retire older gene
 - At most four distinct requests run concurrently. Duplicate lookups share the request. A process caches up to 512 raw ID lists for one minute, keyed by snapshot, subject and query mode. It reapplies profile restrictions each time. Searches allow 250 ms inside Elasticsearch and 300 ms end to end for the optional HTTP request. Timeouts, missing generations, errors, incomplete replies, overload and empty results all allow local matching. Transport failures start a 30-second cooldown. Local fallback has a narrower set of supported spelling edits.
 - Opening a card resolves `aiom.theme:<keywordId>` locally. TMDB Discover runs on open with `with_keywords`. Official TMDB franchise collections have a separate ID namespace. No film lists are precomputed.
 
+## Progressive search in compatible clients
+
+The manifest advertises `progressiveSearch: true` on `search.movie` and `searchRole: "ai"` on the separate AI Search catalog when it is enabled. Clients can recognize AI results even when a viewer changes the catalog name. The existing AI trigger, provider choices and profile restrictions still apply. Refresh the installed manifest to expose these capabilities.
+
+A client can request the first movie search page once with the following header.
+
+```http
+Accept: application/x-ndjson, application/json
+```
+
+Check the response content type. Most searches return ordinary JSON, including bare titles and direct IDs. When there are visible results and the subject qualifies for an Elasticsearch spelling lookup, the addon can respond with `application/x-ndjson`. The two newline-delimited objects are complete snapshots of the same page. This example omits the movie details for brevity.
+
+```jsonl
+{"metas":[{"id":"aiom.theme:338366","type":"movie","name":"Vampir Movies","collection":{}}],"done":false}
+{"metas":[{"id":"aiom.theme:338366","type":"movie","name":"Vampir Movies","collection":{}},{"id":"aiom.theme:3133","type":"movie","name":"Similar spelling · Vampire Movies","collection":{}}],"done":true}
+```
+
+The first snapshot includes the filtered movie results and any approved local theme. The final snapshot may add a verified spelling alternative. Replace the source's earlier snapshot by ID and use only the completed page to advance pagination. An interrupted stream can keep its visible items while the page is open. Avoid persisting it as a complete response. Disable response buffering for this content type at any reverse proxy.
+
 ## Should we index all titles and descriptions?
 
 For theme spelling, the keyword export is sufficient. The [TMDB daily exports](https://developer.themoviedb.org/docs/daily-id-exports) provide IDs and selected fields. The movie export includes original titles and popularity but lacks release year, cross-provider IDs, keyword membership and descriptions. The [IMDb datasets](https://developer.imdb.com/non-commercial-datasets/) offer basic titles, alternate names, regions, languages and years. They omit plot summaries and have [licensing restrictions](https://help.imdb.com/article/imdb/general-information/can-i-use-imdb-data-in-my-software/G5JTRESSHJBBHTGX).

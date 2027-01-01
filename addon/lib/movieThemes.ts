@@ -79,13 +79,17 @@ export async function movieThemeForQuery(query: string, config: UserConfig, movi
 }
 
 // This path sees the final visible titles without mutating the shared cache.
-export async function movieThemesForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
+export async function movieThemesForSearch(
+  query: string, config: UserConfig, movies: readonly TitleHit[],
+  onLocal?: (cards: readonly ReturnType<typeof themeCard>[]) => void,
+) {
   try {
     const topics = await resolveMovieThemes(query, movies);
     const cards = topics.filter(topic => allowed(topic, config))
       .map(topic => themeCard(topic, false, config.language));
     if (config.search?.movieThemesSimilarSpellings !== true || topics.length > 1 || cards.length !== topics.length) return cards;
-    const alternate = await movieThemeSpellingSuggestion(query, topics[0]).catch(() => null);
+    const preview = onLocal && (movies.length || cards.length) ? () => onLocal(cards.slice()) : undefined;
+    const alternate = await movieThemeSpellingSuggestion(query, topics[0], preview).catch(() => null);
     if (alternate && allowed(alternate, config)) {
       const card = themeCard(alternate, false, config.language);
       cards.push({ ...card, name: similarSpellingLabel(config.language) + ' · ' + card.name });

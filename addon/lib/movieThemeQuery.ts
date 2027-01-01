@@ -303,7 +303,7 @@ function oneLetterEdit(subject: string, candidate: string): boolean {
   return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2).join('') === b.slice(i + 2).join('');
 }
 
-async function indexedSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
+async function indexedSuggestion(query: string, primary?: ResolvedTmdbKeyword, onLookup?: () => void) {
   if (!currentThemeSnapshot() || typeof query !== 'string' || query.length > 512) return null;
   const phrase = keywordSpelling(query);
   const localized = localizedTopic(phrase);
@@ -312,6 +312,7 @@ async function indexedSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
   // Bare titles, IDs, short words and punctuation-only searches stay entirely local.
   if (!subject || subject.length > 64 || !/^[\p{L} ]+$/u.test(subject) || !/\p{L}{6}/u.test(subject) ||
       !searchable(subject, false)) return null;
+  onLookup?.();
   const ids = await elasticThemes.candidates(subject, !!localized);
   if (!ids.length) return null;
   const lookup = await tmdbKeywordLookup();
@@ -329,8 +330,8 @@ async function indexedSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
   return chooseSuggestion(found, lookup, primary);
 }
 
-export async function movieThemeSpellingSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
-  const indexed = await indexedSuggestion(query, primary).catch(() => null);
+export async function movieThemeSpellingSuggestion(query: string, primary?: ResolvedTmdbKeyword, onLookup?: () => void) {
+  const indexed = await indexedSuggestion(query, primary, onLookup).catch(() => null);
   return indexed ?? similarMovieTheme(query, primary);
 }
 

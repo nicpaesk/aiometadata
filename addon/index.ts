@@ -14,6 +14,7 @@ const addon = express();
 const { getCatalog } = require("./lib/getCatalog");
 const { applyCatalogFilters, catalogFiltersActive, withUnreleased } = require("./utils/catalogFilters");
 const { cursorKey, cursorAudience, readCursor, writeCursor, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+import { movieThemeStream } from './lib/movieThemeStream';
 import type { HybridRanking } from './lib/hybridMovieSearch';
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
@@ -523,6 +524,11 @@ function applyRatingOverrides(config, req, userUUID) {
   return next;
 }
 
+function projectPublicResponse(data) {
+  applyImageCachePrefix(data);
+  stripReleaseAvailabilityForResponse(data);
+}
+
 const respond = function (req, res, data, opts?) {
   // Store minimal tracking data in res.locals for success detection
   if (req.path.includes('/catalog/') && data && data.metas) {
@@ -609,10 +615,9 @@ const respond = function (req, res, data, opts?) {
   res.setHeader("Access-Control-Allow-Headers", "*");
   res.setHeader("Content-Type", "application/json");
 
-  applyImageCachePrefix(data);
-
   // Jellyfin's own reads stay in the process and date films by their home release.
-  if (req.params?.forJellyfin !== '1') stripReleaseAvailabilityForResponse(data);
+  if (req.params?.forJellyfin !== '1') projectPublicResponse(data);
+  else applyImageCachePrefix(data);
   // Jellyfin's in-process reads take the object itself.
   if (req.params?.forJellyfin !== '1' && data !== null && typeof data === 'object' && !ArrayBuffer.isView(data)) {
     return sendJson(req, res, data);
@@ -5684,8 +5689,11 @@ const catalogRoute = async function (req, res) {
     }
 
     // Keep collection previews out of movie filters, enrichment and the shared title search cache.
+    let updates: ReturnType<typeof movieThemeStream>;
+    let cards = [];
     if (themeQuery && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
-      const cards = await movieThemesForSearch(themeQuery, config, responseData.metas);
+      updates = movieThemeStream(req, res, responseData.metas, projectPublicResponse);
+      cards = await movieThemesForSearch(themeQuery, config, responseData.metas, updates?.preview);
       if (cards.length) responseData = { ...responseData, metas: [...responseData.metas, ...cards] };
     }
 
@@ -5697,11 +5705,14 @@ const catalogRoute = async function (req, res) {
       });
     }
 
+    if (updates?.finish(cards)) return;
     const httpCacheOpts = { cacheMaxAge: 0, staleRevalidate: 5 * 60 }; // No cache for regular catalogs, 5 min stale-while-revalidate
     respond(req, res, responseData, httpCacheOpts);
 
   } catch (e) {
     consola.error(`Error in catalog route for id "${id}" and type "${actualType}":`, e);
+    // A client can retain its earlier snapshot if the final frame failed.
+    if (res.headersSent) return res.end();
     return res.status(500).send("Internal Server Error");
   }
 };

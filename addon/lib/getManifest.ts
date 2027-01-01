@@ -1691,6 +1691,9 @@ async function getManifest(config: any, opts: { tags?: string[]; hiddenTags?: st
           id: catalogId,
           type: getSearchCatalogType(config.id, config.type),
           name: getSearchCatalogName(config.id, prefix),
+          // Capability and source identity stay stable across localized or renamed rows.
+          ...(catalogId === 'search.movie' ? { progressiveSearch: true } : {}),
+          ...(catalogId === 'gemini.search' ? { searchRole: 'ai' } : {}),
           extra: [{ name: 'search', isRequired: true }, { name: 'skip' }]
         });
       });
