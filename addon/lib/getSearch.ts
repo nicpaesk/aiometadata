@@ -21,7 +21,7 @@ const { withWebSearch }: any = require('../utils/ai-model-resolver');
 import consola from 'consola';
 import { tmdbImageUrl, tmdbLogoSize, tmdbBackdropSize, tmdbPosterSize } from '../utils/tmdbImageSize';
 import { hasAgeRatingCap } from '../utils/ageRating';
-import { excludesAdult, isAdultTmdbItem } from '../utils/adultContent';
+import { excludesAdult, isAdultGenre, isAdultTmdbItem } from '../utils/adultContent';
 import { buildCertificationMap } from '../utils/contentRating';
 const { cacheWrapMetaSmart, cacheWrapGlobal }: any = require('./getCache');
 const { getSetting }: any = require('./settingsService');
@@ -914,8 +914,6 @@ async function performSimklAnimeSearch(type: string, query: string, language: st
   return metas;
 }
 
-const ADULT_GENRES = new Set(['hentai', 'erotica', 'erotic', 'adult', 'pornographic', 'porn']);
-
 const SOFT_GENRES = new Set([18, 35, 10749, 10766]);
 
 // Adult titles TMDB leaves unflagged are unclassified or thinly voted soft-genre entries.
@@ -1095,7 +1093,7 @@ async function performSimklSearch(type: string, query: string, language: string,
 
   if (excludesAdult(config)) {
     const beforeCount = metas.length;
-    metas = metas.filter((meta: any) => !meta.genres?.some((genre: string) => ADULT_GENRES.has(String(genre).toLowerCase())));
+    metas = metas.filter((meta: any) => !meta.genres?.some(isAdultGenre));
     if (beforeCount !== metas.length) {
       logger.info(`Adult filter (Simkl): filtered out ${beforeCount - metas.length} results`);
     }
@@ -1913,7 +1911,7 @@ async function parseTvmazeResult(show: any, config: any): Promise<any> {
   const tmdbId = show.externals?.themoviedb;
   let stremioId = `tvmaze:${show.id}` ;
   if(imdbId) stremioId = imdbId;
-  var fallbackImage = show.image?.original || `${host}/missing_poster.png`;
+  const fallbackImage = show.image?.original || `${host}/missing_poster.png`;
   let posterProxyId: string | null = imdbId || (tvdbId ? `tvdb:${tvdbId}` : null);
   if (config.posterRatingProvider === 'top') {
     if (imdbId || tmdbId) {

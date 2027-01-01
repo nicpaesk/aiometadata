@@ -32,7 +32,7 @@ import { endOfList, ofPartialList, pageMarks, PARTIAL_LIST_TTL, withListedByType
 import { isMovieLensExploreId } from './movielensCatalogIds';
 import { getTVDBContentRatingId } from '../utils/tvdbContentRating.js';
 import { tmdbCertificationFilter } from '../utils/ageRating';
-import { excludesAdult, isAdultTmdbItem } from '../utils/adultContent';
+import { excludesAdult, isAdultThemeMovie } from '../utils/adultContent';
 import { getMeta } from './getMeta.js';
 import { fetchLumiereList, lumiereApiBase, lumiereListOf } from '../utils/lumiereLists.js';
 const { getSetting }: any = require('./settingsService');
@@ -1192,7 +1192,7 @@ async function getTmdbAndMdbListCatalog(type: string, id: string, genre: string,
       const metas = await mapWithLimit(results, async (item: any) => {
         const stremioId = `tmdb:${item.id}`;
         // Keep the upstream slot so an all-filtered page can advance. No details needed.
-        if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config) && isAdultTmdbItem(item)) {
+        if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config) && isAdultThemeMovie(item)) {
           return { id: stremioId, type: metaType, adult: true };
         }
 

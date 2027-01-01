@@ -3,7 +3,7 @@
 import consola from 'consola';
 import { createHash } from 'crypto';
 import { allowsUnrated, hasAgeRatingCap, passesAgeRating } from './ageRating';
-import { excludesAdult, isAdultTmdbItem } from './adultContent';
+import { excludesAdult, isAdultThemeMovie } from './adultContent';
 import { trackerConfig } from '../lib/accounts';
 import { getDiscoverParams } from '../lib/discoverCatalogSignature';
 import { keywordMatcher, type KeywordMatcher } from './keywordPatterns';
@@ -144,7 +144,7 @@ async function applyCatalogFilters(metas: any[], { type, config, catalogConfig, 
 
   // Apply on every raw page, including cache hits, before computing the viewer's next offset.
   if (catalogConfig?.metadata?.filterAdultKeywords && excludesAdult(config)) {
-    metas = metas.filter(meta => !isAdultTmdbItem(meta));
+    metas = metas.filter(meta => !isAdultThemeMovie(meta));
   }
   metas = applyAgeRatingFilter(metas, type, config);
   const hideWatchedExcluded = isHideWatchedExcluded(cleanId);
