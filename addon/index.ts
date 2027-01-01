@@ -13,7 +13,8 @@ const addon = express();
 
 const { getCatalog } = require("./lib/getCatalog");
 const { applyCatalogFilters, catalogFiltersActive, withUnreleased } = require("./utils/catalogFilters");
-const { cursorKey, cursorAudience, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+const { cursorKey, cursorAudience, readCursor, writeCursor, resolveStartPage, fillFilteredPage, fillOnce, pageMarks } = require("./lib/catalogPagination");
+import type { HybridRanking } from './lib/hybridMovieSearch';
 const { registerInProcessRoute } = require("./lib/inProcessRoutes");
 const anilist = require("./lib/anilist");
 const { getSearch } = require("./lib/getSearch");
@@ -599,7 +600,7 @@ const respond = function (req, res, data, opts?) {
   
   // Force aggressive cache control for meta routes (final override)
   if (req.route && req.route.path && (req.route.path.includes('/meta/') || req.route.path.includes('/catalog/'))) {
-    res.setHeader('Cache-Control', res.locals.searchSuperseded ? 'no-store' : 'no-cache, must-revalidate, max-age=0');
+    res.setHeader('Cache-Control', res.locals.searchSuperseded || res.locals.partialSearch ? 'no-store' : 'no-cache, must-revalidate, max-age=0');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
   }
@@ -5234,7 +5235,7 @@ const catalogRoute = async function (req, res) {
     // Set by any branch whose handler already ran applyCatalogFilters internally
     // (external addon catalogs filter before computing their pagination cursor).
     let filtersAlreadyApplied = false;
-    let hybridCursor: { key: string; skip: number; nextPage: number } | undefined;
+    let searchCursor: { key: string; skip: number; nextPage: number; ranking?: HybridRanking } | undefined;
 
       if (cleanId === 'search' || cleanId === 'gemini.search' || cleanId === 'people_search') {
       let originalSearchId = null;
@@ -5297,16 +5298,6 @@ const catalogRoute = async function (req, res) {
       config._currentSearchCatalogId = originalSearchId;
       config._searchLight = extraArgs.light === '1';
 
-      if (themes && req.params.forJellyfin !== '1') {
-        const theme = movieThemeForQuery(extraArgs.search || '', config);
-        // A client counts the extra preview in its skip, the title provider does not.
-        if (Number(extraArgs.skip) > 0) {
-          if (await theme) extraArgs.skip = String(Math.max(1, Number(extraArgs.skip) - 1));
-        } else {
-          themePreview = theme;
-        }
-      }
-
       // Compute search-specific page size based on the provider's actual results per page
       let searchPageSize = 20; // default (TMDB, Kitsu)
       if (searchEngine && searchEngine.startsWith('mal.')) {
@@ -5324,18 +5315,26 @@ const catalogRoute = async function (req, res) {
       // Normalize skip to page for stable search cache keys
       const searchExtraArgs = { ...extraArgs };
       delete searchExtraArgs.skip;
-      if (searchEngine === 'hybrid.search' && searchType === 'movie') {
+      const includeTheme = themes && req.params.forJellyfin !== '1';
+      if (includeTheme || (searchEngine === 'hybrid.search' && searchType === 'movie')) {
+        if (includeTheme && skip === 0) themePreview = movieThemeForQuery(extraArgs.search || '', config);
         // Several short pages (filters, missing metadata, repeated suggestions)
         // can add up to less than 20. Resume after the actual last page served.
         const { viewerProfile } = require('./lib/jellyfin/viewer');
         const { accountOwner } = require('./lib/accounts');
         const audience = cursorAudience(viewerProfile() || accountOwner(config), config._ratingOverride, requestTags);
-        const scope = stableStringify([searchExtraArgs, language, config.configVersion, config.ageRating,
-          config.allowUnratedContent, config.includeAdult, config.hideUnreleasedDigitalSearch]);
+        const { contentFilterPrint } = require('./utils/catalogFilters');
+        const scope = stableStringify([searchExtraArgs, language, config.configVersion, contentFilterPrint(config),
+          config.includeAdult, config.hideUnreleasedDigitalSearch, includeTheme]);
         const key = cursorKey(userUUID, searchEngine, searchType, crypto.createHash('sha256').update(scope).digest('hex'), audience);
-        const position = await resolveStartPage(key, skip, searchPage);
-        searchPage = position.startPage;
-        if (position.matched) hybridCursor = { key, skip, nextPage: searchPage + 1 };
+        const previous = skip > 0 ? await readCursor(key, skip) : null;
+        if (previous) searchPage = previous.upstreamPage;
+        if (skip === 0 || previous) {
+          searchCursor = { key, skip, nextPage: searchPage + 1, ranking: previous?.hybridRanking };
+        } else if (includeTheme && skip > 1 && await movieThemeForQuery(extraArgs.search || '', config)) {
+          // A jump without a saved position can only approximate the offset.
+          searchPage = Math.ceil((skip - 1) / searchPageSize) + 1;
+        }
       }
       if (searchPage > 1) searchExtraArgs.page = searchPage;
 
@@ -5357,13 +5356,16 @@ const catalogRoute = async function (req, res) {
         responseData = { metas: [] };
       } else {
         // Use search-specific cache wrapper
-        const searchKey = `${cleanId}:${originalSearchId}:${searchType}:${stableStringify(searchExtraArgs)}`;
+        // Two readers can have different displaced rows after a provider recovers.
+        const rankingKey = searchCursor?.ranking
+          ? ':' + crypto.createHash('sha256').update(JSON.stringify(searchCursor.ranking)).digest('hex') : '';
+        const searchKey = `${cleanId}:${originalSearchId}:${searchType}:${stableStringify(searchExtraArgs)}${rankingKey}`;
         const claim = searchPage === 1 && req.params.forJellyfin !== '1'
           ? claimSearch(req, id, actualType, String(searchExtraArgs.search ?? ''))
           : null;
 
         const outcome = await runClaimedSearch(claim, () => cacheWrapSearch(userUUID, searchKey, async () => {
-          const searchResult = await getSearch(cleanId, searchType, language, searchExtraArgs, config);
+          const searchResult = await getSearch(cleanId, searchType, language, searchExtraArgs, config, searchCursor?.ranking);
           if (searchResult.error) {
             consola.error(`[SEARCH] ${cleanId} failed: ${searchResult.error}`);
             return { metas: [], error: searchResult.error };
@@ -5372,6 +5374,7 @@ const catalogRoute = async function (req, res) {
             metas: searchResult.metas || [],
             ...(searchResult.webSearchFailed ? { webSearchFailed: searchResult.webSearchFailed } : {}),
             ...(searchResult.partial ? { partial: true } : {}),
+            ...(searchResult.hybridRanking ? { hybridRanking: searchResult.hybridRanking } : {}),
           };
         }, searchEngine, cacheOptions));
         if (outcome.skipped) {
@@ -5380,6 +5383,12 @@ const catalogRoute = async function (req, res) {
           responseData = { metas: [] };
         } else {
           responseData = outcome.value;
+          if (responseData?.partial) res.locals.partialSearch = true;
+          if (responseData?.hybridRanking) {
+            const { hybridRanking, ...page } = responseData;
+            if (searchCursor) searchCursor.ranking = hybridRanking;
+            responseData = page;
+          }
         }
       }
       } else if (cleanId.startsWith('custom.') || cleanId.startsWith('stremthru.')) {
@@ -5540,13 +5549,6 @@ const catalogRoute = async function (req, res) {
       }
     }
 
-    if (hybridCursor && responseData?.metas?.length) {
-      const { writeCursor } = require('./lib/catalogPagination');
-      await writeCursor(hybridCursor.key, {
-        served: hybridCursor.skip + responseData.metas.length, upstreamPage: hybridCursor.nextPage, pageOffset: 0,
-      });
-    }
-
     if (catalogConfig?.randomizePerPage && Array.isArray(responseData?.metas) && responseData.metas.length > 1) {
       responseData = req.params.forJellyfin === '1'
         ? { ...responseData, randomize: true }
@@ -5672,6 +5674,14 @@ const catalogRoute = async function (req, res) {
     const themeCard = await themePreview;
     if (themeCard && !res.locals.searchSuperseded && Array.isArray(responseData?.metas)) {
       responseData = { ...responseData, metas: [themeCard, ...responseData.metas] };
+    }
+
+    // The next offset includes exactly the cards sent to this reader.
+    if (searchCursor && responseData?.metas?.length) {
+      await writeCursor(searchCursor.key, {
+        served: searchCursor.skip + responseData.metas.length, upstreamPage: searchCursor.nextPage, pageOffset: 0,
+        hybridRanking: searchCursor.ranking,
+      });
     }
 
     const httpCacheOpts = { cacheMaxAge: 0, staleRevalidate: 5 * 60 }; // No cache for regular catalogs, 5 min stale-while-revalidate

@@ -290,7 +290,8 @@ async function cachedTmdbGone(type: string, mapping: any, config: any, resolvedF
   return false;
 }
 
-async function resolveAllIds(stremioId: string, type: string, config: any, prefetchedIds: Record<string, any> = {}, targetProviders: string[] = [], tmdbOnlySignal?: AbortSignal): Promise<AllIds | null> {
+async function resolveAllIds(stremioId: string, type: string, config: any, prefetchedIds: Record<string, any> = {}, targetProviders: string[] = [],
+  tmdbOnlySignal?: AbortSignal, onTmdbFailure?: (error: any) => void): Promise<AllIds | null> {
   const startTime = Date.now();
   const resolvedFrom = currentIndexes();
   performanceStats.totalResolutions++;
@@ -465,7 +466,7 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
       primaryPromises.push(_fetchFromTvmaze(allIds.tvmazeId, config));
     }
 
-    if (allIds.tvdbId && ((needsImdb && !allIds.imdbId) || (needsTmdb && !allIds.tmdbId) || (needsTvmaze && !allIds.tvmazeId))) {
+    if (!tmdbOnlySignal && allIds.tvdbId && ((needsImdb && !allIds.imdbId) || (needsTmdb && !allIds.tmdbId) || (needsTvmaze && !allIds.tvmazeId))) {
       logger.debug(`[Primary API] TVDB remote IDs - needs: imdb=${needsImdb && !allIds.imdbId}, tmdb=${needsTmdb && !allIds.tmdbId}, tvmaze=${needsTvmaze && !allIds.tvmazeId}`);
       primaryPromises.push(_fetchFromTvdb(allIds.tvdbId, type, config));
     }
@@ -506,6 +507,7 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
                     return { tmdbId };
                 })
                 .catch((error: any) => {
+                    onTmdbFailure?.(error);
                     const duration = Date.now() - tmdbFindStartTime;
                     secondaryTimings.push({
                         operation: 'tmdb_find_by_imdb',
@@ -708,6 +710,7 @@ async function resolveAllIds(stremioId: string, type: string, config: any, prefe
     }
 
   } catch (error: any) {
+    onTmdbFailure?.(error);
     logger.error(` API bridging failed for ${stremioId}: ${error.message}`);
   }
 

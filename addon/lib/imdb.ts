@@ -48,25 +48,21 @@ async function getMetaFromImdb(imdbId: string, type: string, stremioId?: string,
     const cacheKey = `cinemeta-meta:${type}:${imdbId}`;
     const TTL_24H = 24 * 60 * 60;
 
-    return await cacheWrapGlobal(cacheKey, async () => {
-        const url = `https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`;
-        try {
+    try {
+        const meta = await cacheWrapGlobal(cacheKey, async () => {
+            const url = `https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`;
             const response = await httpGet(url, { signal });
-            const meta = response.data?.meta;
-            if (meta) {
-                if(stremioId) {
-                    meta.id = stremioId;
-                }
-                return meta;
-            }
-            return undefined;
-        } catch (error: any) {
-            console.warn(
-                `Could not fetch meta for ${imdbId} from Cinemeta for type ${type}. Error: ${error.message}`
-            );
-            return undefined;
-        }
-    }, TTL_24H);
+            if (!response.data || typeof response.data !== 'object') throw new Error('Invalid Cinemeta response');
+            return response.data.meta;
+        }, TTL_24H, { maxRetries: 0 });
+        return meta && stremioId ? { ...meta, id: stremioId } : meta;
+    } catch (error: any) {
+        if (error.response?.status === 404) return undefined;
+        // The hybrid caller distinguishes a failed request from a confirmed miss.
+        if (signal) throw error;
+        console.warn(`Could not fetch meta for ${imdbId} from Cinemeta for type ${type}. Error: ${error.message}`);
+        return undefined;
+    }
 }
 
 /** Whether Cinemeta has nothing for this id. Throws when Cinemeta could not be asked. */
