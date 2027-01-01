@@ -7,7 +7,7 @@ import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { keywordSpelling, normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 import { similarSpellingLabel, themeLocale, translatedThemeTitle } from './movieThemeLanguages';
-import { originalThemeSubject, matchesThemeSubject, resolveMovieThemes, similarMovieTheme, type TitleHit } from './movieThemeQuery';
+import { originalThemeSubject, matchesThemeSubject, resolveMovieThemes, similarMovieTheme, movieThemeSpellingSuggestion, type TitleHit } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
 const { contentFilterPrint } = require('../utils/catalogFilters');
@@ -85,7 +85,7 @@ export async function movieThemesForSearch(query: string, config: UserConfig, mo
     const cards = topics.filter(topic => allowed(topic, config))
       .map(topic => themeCard(topic, false, config.language));
     if (config.search?.movieThemesSimilarSpellings !== true || topics.length > 1 || cards.length !== topics.length) return cards;
-    const alternate = await similarMovieTheme(query, topics[0]).catch(() => null);
+    const alternate = await movieThemeSpellingSuggestion(query, topics[0]).catch(() => null);
     if (alternate && allowed(alternate, config)) {
       const card = themeCard(alternate, false, config.language);
       cards.push({ ...card, name: similarSpellingLabel(config.language) + ' · ' + card.name });

@@ -132,6 +132,18 @@ translate('zombie', 'zumbi', '喪屍', '僵尸');
 translate('romcom', 'comédies romantiques', 'comedias románticas', 'comédias românticas', 'commedie romantiche');
 translate('artificial intelligence (a.i.)', 'sztucznej inteligencji', 'искусственном интеллекте');
 
+// Share the same vetted spellings between the optional indexer and its reader.
+const aliasesByLabel = new Map<string, string[]>();
+for (const [term, label] of translations) {
+  const terms = aliasesByLabel.get(label) ?? [];
+  terms.push(term);
+  aliasesByLabel.set(label, terms);
+}
+
+export function translatedThemeTerms(label: string): readonly string[] {
+  return aliasesByLabel.get(normalize(label)) ?? [];
+}
+
 // Require a movie request for translated aliases. In particular, a bare
 // title such as "Natal" can also have its own exact keyword.
 const requestPrefix = /^(?:films? (?:sur|de|du|des|d['’]|avec|over)|pel[ií]culas? (?:de|sobre|con)|filmes? (?:de|sobre|com)|film (?:di|su|sul|sulla|sulle|sui|sugli)|filme? (?:über|ueber|uber|mit)|filmy (?:o|z)|фильмы (?:про|о|об)|[أا]فلام عن)\s+/u;

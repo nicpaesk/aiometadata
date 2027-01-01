@@ -15,6 +15,17 @@ cp .env.example .env
 
 ## Server Configuration
 
+### Optional Movie Themes spelling search
+
+Leave both settings unset to use the local matcher. These settings are environment-only. Restart AIOMetadata after changing either one.
+
+| Variable | Purpose |
+| --- | --- |
+| `MOVIE_THEMES_ELASTICSEARCH_URL` | Private Elasticsearch HTTPS origin, with no path or credentials. HTTP is accepted only on loopback. |
+| `MOVIE_THEMES_ELASTICSEARCH_API_KEY` | Encoded API key without the `ApiKey` prefix. Use read-only credentials in the server. |
+
+Follow the [index setup and maintenance instructions](movie-theme-search.md). Index creation is a separate operator command.
+
 ### `PORT`
 - **Default**: `3232`
 - **Description**: Port number the server listens on

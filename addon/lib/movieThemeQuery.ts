@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
-import { localizedTopic, translatedTopics } from './movieThemeLanguages';
-import { getTmdbKeywordIndexStats, foldLatinAccents, keywordSpelling, keywordChoices, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { localizedTopic, translatedTopics, translatedThemeTerms } from './movieThemeLanguages';
+import { currentThemeSnapshot, getTmdbKeywordIndexStats, foldLatinAccents, keywordSpelling, keywordChoices, accentedKeyword, normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { elasticThemes } from './movieThemeElastic';
 
 type Lookup = (key: string) => ResolvedTmdbKeyword | null;
 
@@ -252,21 +253,12 @@ export async function resolveMovieThemes(query: string, movies?: readonly TitleH
   return 'id' in result ? [result] : result.slice(0, 2);
 }
 
-// Optional extra card, never a title correction. Prefer an established topic
-// over a less familiar spelling, but do not break ties by ID or probe order.
-export async function similarMovieTheme(query: string, primary?: ResolvedTmdbKeyword) {
-  if (!getTmdbKeywordIndexStats().initialized || typeof query !== 'string' || query.length > 512) return null;
-  const phrase = keywordSpelling(query);
-  const subject = pluralSubject(phrase) ?? phrase.replace(prefix, '');
-  if (!searchable(subject, false) || !/^[a-z ]{6,32}$/.test(subject)) return null;
-  const lookup = await tmdbKeywordLookup();
+// Keep the same exclusions, canonical aliases and tie handling for either engine.
+function chooseSuggestion(candidates: Iterable<ResolvedTmdbKeyword>, lookup: Lookup, primary?: ResolvedTmdbKeyword) {
   const alternatives = new Map<number, ResolvedTmdbKeyword>();
   const familiar = new Map<number, ResolvedTmdbKeyword>();
-  for (const candidate of corrections(subject, true)) {
-    if (candidate === subject || !searchable(candidate, false)) continue;
-    const literal = lookup(candidate, candidate);
-    if (!literal || keywordSpelling(literal.label) !== candidate) continue;
-    const canonical = aliases.get(candidate);
+  for (const literal of candidates) {
+    const canonical = aliases.get(normalizeTmdbKeywordName(literal.label));
     const topic = (canonical && lookup(canonical)) || literal;
     if (topic.id === primary?.id) continue;
     alternatives.set(topic.id, topic);
@@ -274,6 +266,72 @@ export async function similarMovieTheme(query: string, primary?: ResolvedTmdbKey
   }
   const choices = familiar.size ? familiar : alternatives;
   return choices.size === 1 ? choices.values().next().value : null;
+}
+
+// A title retry is always local. Only the optional display path below can call Elasticsearch.
+export async function similarMovieTheme(query: string, primary?: ResolvedTmdbKeyword) {
+  if (!getTmdbKeywordIndexStats().initialized || typeof query !== 'string' || query.length > 512) return null;
+  const phrase = keywordSpelling(query);
+  const subject = pluralSubject(phrase) ?? phrase.replace(prefix, '');
+  if (!searchable(subject, false) || !/^[a-z ]{6,32}$/.test(subject)) return null;
+  const lookup = await tmdbKeywordLookup();
+  const found: ResolvedTmdbKeyword[] = [];
+  for (const candidate of corrections(subject, true)) {
+    if (candidate === subject || !searchable(candidate, false)) continue;
+    const literal = lookup(candidate, candidate);
+    if (literal && keywordSpelling(literal.label) === candidate) found.push(literal);
+  }
+  return chooseSuggestion(found, lookup, primary);
+}
+
+// Verify the edit locally against the installed spelling, including Unicode code points.
+// In particular, a fuzzy hit may not add or remove a word, or edit a short word.
+function oneLetterEdit(subject: string, candidate: string): boolean {
+  const words = subject.split(' ');
+  const other = candidate.split(' ');
+  if (words.length !== other.length || !/^[\p{L} ]+$/u.test(candidate)) return false;
+  const pos = words.findIndex((word, i) => word !== other[i]);
+  if (pos < 0 || words.some((word, i) => i !== pos && word !== other[i])) return false;
+  const a = Array.from(words[pos]);
+  const b = Array.from(other[pos]);
+  if (a.length < 6 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length > b.length) return a.slice(i + 1).join('') === b.slice(i).join('');
+  if (a.length < b.length) return b.slice(i + 1).join('') === a.slice(i).join('');
+  if (a.slice(i + 1).join('') === b.slice(i + 1).join('')) return true;
+  return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2).join('') === b.slice(i + 2).join('');
+}
+
+async function indexedSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
+  if (!currentThemeSnapshot() || typeof query !== 'string' || query.length > 512) return null;
+  const phrase = keywordSpelling(query);
+  const localized = localizedTopic(phrase);
+  const subject = localized ? foldLatinAccents(normalizeTmdbKeywordName(localized.literal))
+    : pluralSubject(phrase) ?? (prefix.test(phrase) ? phrase.replace(prefix, '') : '');
+  // Bare titles, IDs, short words and punctuation-only searches stay entirely local.
+  if (!subject || subject.length > 64 || !/^[\p{L} ]+$/u.test(subject) || !/\p{L}{6}/u.test(subject) ||
+      !searchable(subject, false)) return null;
+  const ids = await elasticThemes.candidates(subject, !!localized);
+  if (!ids.length) return null;
+  const lookup = await tmdbKeywordLookup();
+  const found: ResolvedTmdbKeyword[] = [];
+  for (const id of ids) {
+    const topic = await resolveTmdbKeywordById(id);
+    if (!topic) return null;
+    const label = keywordSpelling(topic.label);
+    if (!searchable(label, false)) continue;
+    if (oneLetterEdit(subject, label) ||
+        (localized && translatedThemeTerms(label).some(term => oneLetterEdit(subject, term)))) {
+      found.push(topic);
+    }
+  }
+  return chooseSuggestion(found, lookup, primary);
+}
+
+export async function movieThemeSpellingSuggestion(query: string, primary?: ResolvedTmdbKeyword) {
+  const indexed = await indexedSuggestion(query, primary).catch(() => null);
+  return indexed ?? similarMovieTheme(query, primary);
 }
 
 // Only the subject as typed can become a title search, never a keyword label.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { gunzip } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { request } from 'undici';
 import consola from 'consola';
@@ -61,6 +62,16 @@ let entriesById: Map<number, ResolvedTmdbKeyword> | undefined;
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
 let lastExportDate: string | null = null;
+let themeSnapshot: string | undefined;
+
+/** Match the actual cached export, even when two servers load different data on the same day. */
+export function keywordSnapshot(entries: readonly TmdbKeywordExportEntry[]) {
+  return createHash('sha256').update(JSON.stringify(entries, ['id', 'name'])).digest('hex');
+}
+
+export function currentThemeSnapshot() {
+  return themeSnapshot;
+}
 let loadedKeywordCount = 0;
 
 export function normalizeTmdbKeywordName(value: string): string {
@@ -132,7 +143,7 @@ function getExportDateCandidates(): Array<{ display: string; pathDate: string }>
   return candidates;
 }
 
-function parseKeywordExport(text: string): TmdbKeywordExportEntry[] {
+export function parseKeywordExport(text: string): TmdbKeywordExportEntry[] {
   const entries: TmdbKeywordExportEntry[] = [];
 
   for (const line of text.split(/\r?\n/)) {
@@ -205,18 +216,22 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 }
 
-async function loadKeywordExport(): Promise<KeywordIndexPayload> {
-  const cacheKey = 'tmdb:keywords:export:index';
+const cacheKey = 'tmdb:keywords:export:index';
 
+export async function cachedKeywordExport(): Promise<KeywordIndexPayload | null> {
+  const cached = await withTimeout(redis.get(cacheKey), 1500, 'TMDB keyword cache read');
+  if (!cached) return null;
+  const parsed = JSON.parse(cached);
+  return Array.isArray(parsed?.entries) && parsed.entries.length ? parsed : null;
+}
+
+async function loadKeywordExport(): Promise<KeywordIndexPayload> {
   if (redis?.status === 'ready') {
     try {
-      const cached = await withTimeout(redis.get(cacheKey), 1500, 'TMDB keyword cache read');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed?.entries) && parsed.entries.length) {
-          logger.debug(`Using cached TMDB keyword export${parsed.exportDate ? ` from ${parsed.exportDate}` : ''}.`);
-          return parsed;
-        }
+      const parsed = await cachedKeywordExport();
+      if (parsed) {
+        logger.debug(`Using cached TMDB keyword export${parsed.exportDate ? ` from ${parsed.exportDate}` : ''}.`);
+        return parsed;
       }
     } catch (error: any) {
       logger.warn(`Failed to read TMDB keyword cache: ${error.message}`);
@@ -282,6 +297,7 @@ function rebuildIndex(payload: KeywordIndexPayload): void {
   }
 
   lastExportDate = payload.exportDate || null;
+  themeSnapshot = process.env.MOVIE_THEMES_ELASTICSEARCH_URL ? keywordSnapshot(payload.entries) : undefined;
   initialized = true;
 }
 

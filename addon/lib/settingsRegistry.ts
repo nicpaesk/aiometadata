@@ -28,6 +28,8 @@ export interface SettingDefinition {
   sensitive?: boolean;
   requiresRestart?: boolean;
   envOnly?: boolean;
+  /** Omit from dashboard responses, including for administrative users. */
+  serverOnly?: boolean;
   validate?: (v: string) => boolean;
   disabledWhen?: DisabledRule[];
   uiHint?: 'tags';
@@ -5591,6 +5593,31 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     type: 'number',
     default: 43200,
     min: 60,
+  },
+  {
+    key: 'MOVIE_THEMES_ELASTICSEARCH_URL',
+    envVar: 'MOVIE_THEMES_ELASTICSEARCH_URL',
+    label: 'Movie Themes Elasticsearch URL',
+    description: 'Optional server endpoint for explicit theme spelling suggestions. Empty keeps matching local.',
+    type: 'string',
+    category: 'Search',
+    serverOnly: true,
+    default: '',
+    envOnly: true,
+    requiresRestart: true,
+  },
+  {
+    key: 'MOVIE_THEMES_ELASTICSEARCH_API_KEY',
+    envVar: 'MOVIE_THEMES_ELASTICSEARCH_API_KEY',
+    label: 'Movie Themes Elasticsearch API key',
+    description: 'Encoded read-only API key for the private keyword index.',
+    type: 'string',
+    category: 'Search',
+    serverOnly: true,
+    default: '',
+    sensitive: true,
+    envOnly: true,
+    requiresRestart: true,
   },
   {
     key: 'TMDB_KEYWORD_EXPORT_TTL',

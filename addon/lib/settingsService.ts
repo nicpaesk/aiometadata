@@ -212,7 +212,7 @@ export function hasStoredValue(key: string): boolean {
 export function getAllSettings(): object[] {
   const disabledMap = evaluateDisabledState();
 
-  return SETTINGS_REGISTRY.map((def) => {
+  return SETTINGS_REGISTRY.filter(def => !def.serverOnly).map((def) => {
     const currentValue = getSetting(def.key);
     const hasEnvVar = originalEnv.has(def.envVar) || !!(process.env[def.envVar] && !cache.has(def.key))
       || !!(def.legacyEnvVar && process.env[def.legacyEnvVar] && !cache.has(def.key));

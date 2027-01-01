@@ -599,7 +599,7 @@ export function SearchSettings() {
                   <SettingRow
                     htmlFor="movie-themes-similar-spellings"
                     label="Suggest similar spellings"
-                    description="Keep exact matches and show up to one more TMDB keyword with a similar spelling, labeled as a suggestion. Your movie search text stays unchanged."
+                    description="Keep exact matches and show one labeled spelling suggestion when available. If this server uses Elasticsearch, it receives the topic of explicit theme requests. Your movie search text stays unchanged."
                     control={
                       <Switch
                         id="movie-themes-similar-spellings"
