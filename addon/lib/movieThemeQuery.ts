@@ -52,10 +52,15 @@ function singulars(key: string): string[] {
   return forms;
 }
 
-// A substitution is particularly prone to changing a valid title into
-// a different word ("Knowing" -> "snowing"). Only propose known themes
-// or their aliases. Less speculative transpositions still use the full index.
-const substitutionTargets = new Set([...aliases.keys(), ...aliases.values(), ...translatedTopics]);
+// Even one insertion or transposition can turn a real title into another
+// word (Chocolat -> chocolate, Sliver -> silver). Reserve spelling recovery
+// for recognized topics. Literal matches still use the whole keyword index.
+const correctionTargets = new Set([
+  ...aliases.keys(), ...aliases.values(), ...translatedTopics,
+  'halloween', 'thanksgiving', normalizeTmdbKeywordName("Valentine's Day"),
+  'serial killer', 'murder mystery', 'psychological thriller', 'haunted house',
+  'underwater cave', 'space exploration', 'treasure hunt', 'sword and sorcery',
+]);
 
 // A small, bounded set of exact map probes for explicit theme requests only.
 // Never scan the export, drop a word or guess between two different matches.
@@ -74,7 +79,7 @@ function* corrections(key: string) {
         yield left + letter + right;
         if (i < end && letter !== key[i]) {
           const candidate = left + letter + right.slice(1);
-          if (substitutionTargets.has(candidate)) yield candidate;
+          if (correctionTargets.has(candidate)) yield candidate;
         }
       }
     }
@@ -197,5 +202,8 @@ export async function resolveMovieTheme(query: string, movies?: readonly TitleHi
   // Only a failed explicit topic search can suggest a different spelling.
   // Never send corrected text to a movie provider or retry a search.
   if (movies?.length) return null;
-  return uniqueMatch(corrections(subject), preferred) ?? null;
+  // Keep alternative spellings in the ambiguity check, even when they
+  // would not qualify as a correction on their own.
+  const correction = uniqueMatch(corrections(subject), preferred);
+  return correction && correctionTargets.has(normalizeTmdbKeywordName(correction.label)) ? correction : null;
 }

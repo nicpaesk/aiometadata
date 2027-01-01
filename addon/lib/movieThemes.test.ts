@@ -51,6 +51,9 @@ function loadKeywords() {
       { id: 900005, name: '☆' },
       { id: 900006, name: 'avalar' }, { id: 900007, name: 'snowing' },
       { id: 900008, name: 'melancholic' }, { id: 900009, name: 'watchman' },
+      { id: 3625, name: 'silver' }, { id: 715, name: 'chocolate' },
+      { id: 165132, name: 'greaser' }, { id: 336844, name: 'black panthers' },
+      { id: 338366, name: 'vampir' }, { id: 349299, name: 'zoombie' },
       { id: 382751, name: '1917' },
       { id: 367292, name: 'movies' },
       { id: 344624, name: 'films' },
@@ -385,6 +388,18 @@ test('a film name or original title wins against guesses even after a plural mov
   assert.equal((await movieThemeForSearch('Christams movies', config, []))?.id, 'aiom.theme:207317');
   assert.equal((await movieThemeForSearch('movies about time travel', config, [{ name: 'Time Travel' }]))?.id, 'aiom.theme:4379');
   assert.equal((await movieThemeForSearch('films about cats', config, []))?.id, 'aiom.theme:977');
+});
+
+test('a provider miss is not evidence that a valid title needs a spelling edit', async () => {
+  for (const query of ['Sliver movies', 'Chocolat films', 'Grease movies', 'Black Panther movies']) {
+    assert.equal(await movieThemeForSearch(query, config, []), null, query);
+  }
+  for (const [query, id] of Object.entries({
+    'Silver movies': 3625, 'films about chocolate': 715, 'black panthers movies': 336844,
+    'vampir films': 338366, 'zoombie movies': 349299, 'christams movies': 207317,
+  })) {
+    assert.equal((await movieThemeForSearch(query, config, []))?.id, 'aiom.theme:' + id, query);
+  }
 });
 
 test('a broken optional theme cannot fail a title search', async () => {
