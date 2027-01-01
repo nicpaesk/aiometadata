@@ -3,18 +3,12 @@
 import 'dotenv/config';
 import consola from 'consola';
 import { generateContent } from './openrouter-client';
-import { buildPrompt, parseAIResponse } from './gemini-service';
+import { buildPrompt, parseAIResponse, type Suggestion } from './gemini-service';
 const { isPresetModel }: any = require('./ai-model-resolver');
 
 const logger = consola.withTag('OpenRouterService');
 
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-2.5-flash';
-
-interface Suggestion {
-  type: string;
-  title: string;
-  year: number;
-}
 
 async function performOpenRouterSearch(apiKey: string, query: string, type: 'movie' | 'series' | 'mixed', language: string, model?: string, webResults = ''): Promise<Suggestion[]> {
   const startTime = Date.now();
@@ -51,10 +45,9 @@ async function performOpenRouterSearch(apiKey: string, query: string, type: 'mov
 
     const generationTime = Date.now() - generationStart;
     logger.debug(`AI generation completed in ${generationTime}ms`);
-    logger.debug(`OpenRouter raw response: ${rawText}`);
 
     const parsingStart = Date.now();
-    const suggestions = parseAIResponse(rawText || '', type);
+    const suggestions = parseAIResponse(rawText || '', type, query, response.finishReason);
     const parsingTime = Date.now() - parsingStart;
     logger.debug(`Parsing completed in ${parsingTime}ms`);
 

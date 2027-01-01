@@ -48,6 +48,10 @@ The indexer never deletes an existing index. Have the operator retire older gene
 
 The manifest advertises `progressiveSearch: true` on `search.movie` and `searchRole: "ai"` on the separate AI Search catalog when it is enabled. Clients can recognize AI results even when a viewer changes the catalog name. The existing AI trigger, provider choices and profile restrictions still apply. Refresh the installed manifest to expose these capabilities.
 
+When AI Search is already running, its Gemini or OpenRouter prompt also asks the model to interpret the original query in its own language. Each surviving AI preview can include an optional `searchIntent` of `ordinary`, `ambiguous` or `descriptive`. This adds no model call. Ordinary title search, Movie Themes and other recommendation catalogs work independently.
+
+The model must quote a short request phrase for either `ambiguous` or `descriptive`. The addon checks the exact text and Unicode word boundaries and requires a separate subject. Only the fixed label reaches the client. A model can still misunderstand a phrase, so clients should treat the label as a hint and protect ordinary title and ID matches. Missing evidence, legacy arrays and recovered partial replies leave the client to rank results locally. Language coverage depends on the configured model.
+
 A client can request the first movie search page once with the following header.
 
 ```http

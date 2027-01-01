@@ -15,8 +15,9 @@ const idMapper: any = require('./id-mapper');
 const kitsu: any = require('./kitsu');
 const { resolveAllIds }: any = require('./id-resolver');
 const { isAnime }: any = require("../utils/isAnime");
-const { performGeminiSearch, resolveGeminiModel }: any = require('../utils/gemini-service');
-const { performOpenRouterSearch }: any = require('../utils/openrouter-service');
+import { performGeminiSearch, resolveGeminiModel, type Suggestion } from '../utils/gemini-service';
+import { performOpenRouterSearch } from '../utils/openrouter-service';
+import { aiSearchPreviews } from '../utils/aiSearchIntent';
 const { withWebSearch }: any = require('../utils/ai-model-resolver');
 import consola from 'consola';
 import { tmdbImageUrl, tmdbLogoSize, tmdbBackdropSize, tmdbPosterSize } from '../utils/tmdbImageSize';
@@ -1620,7 +1621,7 @@ async function performAiSearch(query: string, language: string, config: any): Pr
   logger.info(`Starting AI search for query: "${query}" (provider: ${aiProvider}, model: ${aiModel}, webSearch: ${webSource ? webSource.engine.id : aiWebSearch})`);
 
   try {
-    let suggestions: any[];
+    let suggestions: Suggestion[];
     throwIfSearchSuperseded();
     const web = webSource ? await webSearch.webContext(webSource, `${query} movies and TV series`, { limit: 10 }) : null;
     const webResults = web?.text || '';
@@ -1648,7 +1649,7 @@ async function performAiSearch(query: string, language: string, config: any): Pr
     const enrichStart = Date.now();
 
     throwIfSearchSuperseded();
-    const enrichPromises = suggestions.map((suggestion: any) =>
+    const enrichPromises = suggestions.map(suggestion =>
       matchAndEnrichFromTMDB(suggestion, language, config)
     );
 
@@ -1674,7 +1675,7 @@ async function performAiSearch(query: string, language: string, config: any): Pr
     const totalTime = Date.now() - startTime;
     logger.success(`AI search completed in ${totalTime}ms. Returning ${filteredResults.length} results.`);
 
-    return { metas: filteredResults, ...degraded };
+    return { metas: aiSearchPreviews(filteredResults, suggestions[0].searchIntent), ...degraded };
 
   } catch (error: any) {
     if (isSearchSuperseded(error)) throw error;
