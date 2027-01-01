@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-AIOMetadata-FSL-linking
 // Copyright (C) 2021-2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { localizedTopic, translatedTopics } from './movieThemeLanguages';
-import { keywordSpelling, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
+import { getTmdbKeywordIndexStats, foldLatinAccents, keywordSpelling, accentedKeyword, normalizeTmdbKeywordName, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 
 type Lookup = (key: string) => ResolvedTmdbKeyword | null;
 
@@ -83,18 +83,54 @@ function* corrections(key: string) {
 
 const generic = /^(?:(?:movies?|films?)(?: about| with| on| featuring| involving| based on)?|the|of|and|a|an|with|about|featuring|(?:imdb )?tt\d+|tmdb \d+|\d+)$/;
 const prefix = /^(?:movies?|films?) (?:about |featuring |with |on |involving |(?=based on ))/;
-const suffix = /(?: |[-–—])(?:movies?|films?)[.!?。！？]*$/u;
+const suffix = /(?: |[-–—])(movies?|films?)[.!?。！？]*$/u;
 const singleTopic = /^[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
+
+// Search intent is separate from keyword resolution. A bare title can be
+// an exact TMDB keyword, even when the title search returns nothing.
+function pluralSubject(spelling: string): string | undefined {
+  const match = suffix.exec(spelling);
+  return match?.[1].endsWith('s') ? spelling.slice(0, match.index) : undefined;
+}
+
+export type TitleHit = {
+  name?: string; title?: string; originalTitle?: string; original_title?: string;
+  collection?: unknown;
+};
+
+function titleKey(title: string): string {
+  return foldLatinAccents(normalizeTmdbKeywordName(title)).replace(/^(?:the|an?) /, '');
+}
+
+// Title matching is a veto on guessing, never an identity or ranking signal.
+function titleMatches(spelling: string, movies: readonly TitleHit[]): boolean {
+  const title = titleKey(spelling);
+  return movies.some(movie => !movie?.collection &&
+    [movie?.name, movie?.title, movie?.originalTitle, movie?.original_title].some(name => {
+      if (typeof name !== 'string' || !name.trim()) return false;
+      const key = titleKey(name);
+      return key === title || key.replace(/ (?:18|19|20)\d{2}$/, '') === title;
+    }));
+}
 
 function searchable(key: string, explicit: boolean) {
   return !generic.test(key) && (Array.from(key).length >= 2 || (explicit && singleTopic.test(key)));
 }
 
-export async function resolveMovieTheme(query: string): Promise<ResolvedTmdbKeyword | null> {
-  if (!query || query.length > 512) return null;
+// Passing movie results applies the stricter public search policy, even for
+// an empty result set. A direct keyword query has no title search context.
+export async function resolveMovieTheme(query: string, movies?: readonly TitleHit[]): Promise<ResolvedTmdbKeyword | null> {
+  if (typeof query !== 'string' || !query || query.length > 512) return null;
   const spelling = keywordSpelling(query);
   const full = normalizeTmdbKeywordName(spelling);
   if (!searchable(full, false)) return null;
+
+  const localized = localizedTopic(spelling);
+  const plural = pluralSubject(spelling);
+  const framed = !!plural || prefix.test(spelling) || !!localized;
+  // The server warms the index separately. Never hold ordinary title results
+  // for a cold keyword export, or try to correct a title during startup.
+  if (movies && !framed && !getTmdbKeywordIndexStats().initialized) return null;
 
   // One cold-index budget for the entire query. No external keyword search.
   const lookup = await tmdbKeywordLookup(750).catch(() => null);
@@ -104,13 +140,31 @@ export async function resolveMovieTheme(query: string): Promise<ResolvedTmdbKeyw
     return (canonical && lookup(canonical)) || lookup(key, original);
   };
 
+  if (movies) {
+    // Bare titles can also be keywords. Match their entire spelling, including
+    // punctuation. Never strip "Movie" from "Bee Movie" or singularize "Cats".
+    const literal = (text: string) => {
+      const key = normalizeTmdbKeywordName(text);
+      if (!searchable(key, false)) return null;
+      const found = lookup(key, text);
+      if (!found || keywordSpelling(found.label) !== text) return null;
+      // Preserve the single canonical ID and its exclusions for known aliases.
+      return preferred(key, text);
+    };
+    if (!framed || titleMatches(spelling, movies)) return literal(spelling);
+    // Also protect a title followed by "movies". An explicit prefix such as
+    // "movies about Christmas" continues to denote a topic.
+    if (plural && !prefix.test(spelling) && titleMatches(plural, movies)) {
+      return literal(spelling) ?? literal(plural);
+    }
+  }
+
   // "Home movies" and "silent film" are keywords in their own right.
   const whole = preferred(full, spelling);
   if (whole) return whole;
 
   // Try the literal inside each frame before interpreting any more grammar.
   // This preserves punctuation and names such as "film about film".
-  const localized = localizedTopic(spelling);
   if (localized?.canonical) {
     const translated = lookup(localized.canonical);
     if (translated) return translated;
@@ -140,5 +194,8 @@ export async function resolveMovieTheme(query: string): Promise<ResolvedTmdbKeyw
   }
   const singular = uniqueMatch(singulars(subject), preferred);
   if (singular !== null || !explicit) return singular ?? null;
+  // Only a failed explicit topic search can suggest a different spelling.
+  // Never send corrected text to a movie provider or retry a search.
+  if (movies?.length) return null;
   return uniqueMatch(corrections(subject), preferred) ?? null;
 }

@@ -7,7 +7,7 @@ import { filterMetasByRegex } from '../utils/regexFilter';
 import { searchCarriesTag, type TagScope } from './collectionBuilder/tagScope';
 import { normalizeTmdbKeywordName, resolveTmdbKeywordById, tmdbKeywordLookup, type ResolvedTmdbKeyword } from './tmdb-keyword-index';
 import { themeLocale, translatedThemeTitle } from './movieThemeLanguages';
-import { resolveMovieTheme } from './movieThemeQuery';
+import { resolveMovieTheme, type TitleHit } from './movieThemeQuery';
 import { hasTmdbKey } from './tmdbAccess';
 import type { UserConfig } from '../types';
 const { contentFilterPrint } = require('../utils/catalogFilters');
@@ -66,11 +66,21 @@ function themeCard(keyword: ResolvedTmdbKeyword, full: boolean, language?: strin
   };
 }
 
-export async function movieThemeForQuery(query: string, config: UserConfig) {
+export async function movieThemeForQuery(query: string, config: UserConfig, movies?: readonly TitleHit[]) {
   // Filter the selected keyword exactly once. A blocked match must not fall
   // through to a differently spelled tag and reveal the same theme.
-  const keyword = allowed(await resolveMovieTheme(query), config);
+  const keyword = allowed(await resolveMovieTheme(query, movies), config);
   return keyword ? themeCard(keyword, false, config.language) : null;
+}
+
+// This path sees the final visible titles without mutating the shared cache.
+export async function movieThemeForSearch(query: string, config: UserConfig, movies: readonly TitleHit[]) {
+  try {
+    return await movieThemeForQuery(query, config, movies);
+  } catch {
+    // An optional preview must never turn a successful movie search into an error.
+    return null;
+  }
 }
 
 async function keywordForId(value: string, config: UserConfig) {
