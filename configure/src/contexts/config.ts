@@ -499,6 +499,7 @@ export interface AppConfig {
     // Order of search catalogs
     searchOrder?: string[];
     movieThemes?: boolean;
+    movieThemesRelatedKeywords?: boolean;
     movieThemesIncludeWatched?: boolean;
     /** Tags per search catalog; an install naming tags carries only the search catalogs tagged with one. */
     tags?: {

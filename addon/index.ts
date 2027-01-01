@@ -5107,6 +5107,9 @@ const catalogRoute = async function (req, res) {
   if (id === THEME_CATALOG) {
     catalogConfig = themes && type === 'movie' && await movieThemeCatalog(extraArgs.genre, config);
     if (!catalogConfig) return res.json({ metas: [] });
+    // The public genre is one stable ID. Both raw pages and filtered cursors
+    // must follow the effective keyword set and this viewer's restrictions.
+    extraArgs.genre = catalogConfig.pageKey;
   }
 
   let cleanId = id;

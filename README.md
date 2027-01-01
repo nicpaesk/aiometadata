@@ -135,6 +135,8 @@ Try `christmas movies`, `films about time travel`, `WW2 films` or `movies based 
 
 The card opens a temporary collection of films tagged with that keyword. Discover requests start when you open the card. All themes share a hidden source catalog. Opening one leaves your saved catalogs and Home unchanged.
 
+**Include related keywords** is off by default. Turn it on to expand Christmas, Time Travel, End of the World, World War I, World War II, Zombie and Romantic Comedy. For example, Time Travel then includes films tagged `time travel`, `time machine` or `time paradox`. The addon combines these tags in one TMDB Discover query. It skips missing or excluded tags and keeps a single keyword for all other themes.
+
 Themes follow your content restrictions and Hide Watched settings. Enable **Include watched movies in themes** to let AIOStreams filter by the active profile’s history while other catalogs keep their usual settings.
 
 ### Hybrid Search
